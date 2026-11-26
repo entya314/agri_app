@@ -16,6 +16,7 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import com.bumptech.glide.Glide;
 import com.entya.agri_work_app.database.DBHelper;
 import com.entya.agri_work_app.R;
 import com.entya.agri_work_app.adapter.WorkHistoryAdapter;
@@ -89,7 +90,7 @@ public class HistoryActivity extends AppCompatActivity {
 
         cursor.close();
 
-        WorkHistoryAdapter adapter = new WorkHistoryAdapter(list);
+        WorkHistoryAdapter adapter = new WorkHistoryAdapter(list, Glide.with(this));
         recyclerView.setAdapter(adapter);
     }
 }

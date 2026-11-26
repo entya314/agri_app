@@ -29,6 +29,7 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
+import com.bumptech.glide.Glide;
 import com.entya.agri_work_app.database.DBHelper;
 import com.entya.agri_work_app.R;
 
@@ -138,7 +139,7 @@ public class MainActivity extends AppCompatActivity {
         Button buttonImage = findViewById(R.id.imageButton);
 
         buttonImage.setOnClickListener(v -> {
-            imagePicker.launch("image/*");
+            imagePicker.launch(new String[]{"image/*"});
         });
 
         //テキスト設定
@@ -202,15 +203,24 @@ public class MainActivity extends AppCompatActivity {
     }
 
     //画像取得処理
-    private final ActivityResultLauncher<String> imagePicker =
+    private final ActivityResultLauncher<String[]> imagePicker =
             registerForActivityResult(
-                    new ActivityResultContracts.GetContent(),
+                    new ActivityResultContracts.OpenDocument(),
                     uri -> {
-                        if (uri != null) {
-                            ImageView imageView = findViewById(R.id.imageView3);
-                            imageView.setImageURI(uri);
-                            selectedImageUri = uri;
+                        if (uri == null) {
+                            return;
                         }
+                        try {
+                            getContentResolver().takePersistableUriPermission(
+                                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        } catch (SecurityException | IllegalArgumentException e) {
+                            Toast.makeText(this, R.string.image_access_error, Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+
+                        selectedImageUri = uri;
+                        ImageView imageView = findViewById(R.id.imageView3);
+                        Glide.with(this).asBitmap().load(uri).into(imageView);
                     }
             );
 

@@ -1,6 +1,6 @@
 package com.entya.agri_work_app.adapter;
 
-import android.net.Uri;
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -9,6 +9,7 @@ import android.widget.TextView;
 
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.bumptech.glide.RequestManager;
 import com.entya.agri_work_app.R;
 import com.entya.agri_work_app.model.WorkHistory;
 
@@ -16,10 +17,12 @@ import java.util.ArrayList;
 
 public class WorkHistoryAdapter extends RecyclerView.Adapter<WorkHistoryAdapter.ViewHolder> {
 
-    private ArrayList<WorkHistory> list;
+    private final ArrayList<WorkHistory> list;
+    private final RequestManager images;
 
-    public WorkHistoryAdapter(ArrayList<WorkHistory> list) {
+    public WorkHistoryAdapter(ArrayList<WorkHistory> list, RequestManager images) {
         this.list = list;
+        this.images = images;
     }
 
     @Override
@@ -37,9 +40,19 @@ public class WorkHistoryAdapter extends RecyclerView.Adapter<WorkHistoryAdapter.
         holder.textDate.setText(item.date);
         holder.textJob.setText(item.job);
         holder.textMemo.setText(item.memo);
-        holder.imageView.setImageURI(Uri.parse(item.image_path));
         holder.textStatus.setText(item.status);
 
+        if (TextUtils.isEmpty(item.image_path)) {
+            images.clear(holder.imageView);
+        } else {
+            images.asBitmap().load(item.image_path).into(holder.imageView);
+        }
+    }
+
+    @Override
+    public void onViewRecycled(ViewHolder holder) {
+        images.clear(holder.imageView);
+        super.onViewRecycled(holder);
     }
 
     @Override

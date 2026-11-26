@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">agri_work_app</string>
+    <string name="image_access_error">画像を読み込めませんでした。</string>
 </resources>
