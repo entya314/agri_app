@@ -1,28 +1,28 @@
 package com.entya.agri_work_app.activity;
+
 import android.content.Intent;
-import android.database.Cursor;
-import android.database.sqlite.SQLiteDatabase;
-
-import androidx.recyclerview.widget.LinearLayoutManager;
-import androidx.recyclerview.widget.RecyclerView;
-
-import java.util.ArrayList;
+import android.database.sqlite.SQLiteException;
 import android.os.Bundle;
 import android.widget.Button;
+import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
-import com.entya.agri_work_app.database.DBHelper;
 import com.entya.agri_work_app.R;
 import com.entya.agri_work_app.adapter.WorkHistoryAdapter;
-import com.entya.agri_work_app.model.WorkHistory;
+import com.entya.agri_work_app.database.DBHelper;
 
 public class HistoryActivity extends AppCompatActivity {
+    private DBHelper dbHelper;
+    private WorkHistoryAdapter adapter;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -36,61 +36,56 @@ public class HistoryActivity extends AppCompatActivity {
             return insets;
         });
 
-        //ボタン遷移設定
         Button button = findViewById(R.id.button_se);
         button.setOnClickListener(v -> {
-            Intent intent = new Intent( HistoryActivity.this, MainActivity.class);
+            Intent intent = new Intent(HistoryActivity.this, MainActivity.class);
             startActivity(intent);
         });
 
-
+        dbHelper = new DBHelper(this);
         RecyclerView recyclerView = findViewById(R.id.table_id);
         recyclerView.setLayoutManager(new LinearLayoutManager(this));
-
-        DBHelper helper = new DBHelper(this);
-        SQLiteDatabase db = helper.getReadableDatabase();
-
-        ArrayList<WorkHistory> list = new ArrayList<>();
-
-        Cursor cursor = db.query(
-                "work_history",
-                null,
-                null,
-                null,
-                null,
-                null,
-                "id DESC"
-        );
-
-        while (cursor.moveToNext()) {
-
-            String date_s = cursor.getString(
-                    cursor.getColumnIndexOrThrow("date")
-            );
-
-            String job_s = cursor.getString(
-                    cursor.getColumnIndexOrThrow("job")
-            );
-
-            String memo_s = cursor.getString(
-                    cursor.getColumnIndexOrThrow("memo")
-            );
-
-            String image_path = cursor.getString(
-                    cursor.getColumnIndexOrThrow("image_path")
-            );
-
-
-            String state_s = cursor.getString(
-                    cursor.getColumnIndexOrThrow("state")
-            );
-
-            list.add(new WorkHistory(date_s, job_s, memo_s,image_path,state_s));
-        }
-
-        cursor.close();
-
-        WorkHistoryAdapter adapter = new WorkHistoryAdapter(list, Glide.with(this));
+        adapter = new WorkHistoryAdapter(Glide.with(this), this::openEditor, this::confirmDelete);
         recyclerView.setAdapter(adapter);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshHistory();
+    }
+
+    @Override
+    protected void onDestroy() {
+        dbHelper.close();
+        super.onDestroy();
+    }
+
+    private void refreshHistory() {
+        adapter.submitList(dbHelper.getWorkHistory());
+    }
+
+    private void openEditor(long id) {
+        Intent intent = new Intent(this, EditHistoryActivity.class);
+        intent.putExtra(EditHistoryActivity.EXTRA_HISTORY_ID, id);
+        startActivity(intent);
+    }
+
+    private void confirmDelete(long id) {
+        new AlertDialog.Builder(this)
+                .setMessage(R.string.confirm_delete_work_history)
+                .setNegativeButton(R.string.answer_no, null)
+                .setPositiveButton(R.string.answer_yes, (dialog, which) -> deleteRecord(id))
+                .show();
+    }
+
+    private void deleteRecord(long id) {
+        try {
+            dbHelper.deleteWorkHistory(id);
+        } catch (SQLiteException e) {
+            Toast.makeText(this, R.string.delete_work_history_failed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        refreshHistory();
     }
 }

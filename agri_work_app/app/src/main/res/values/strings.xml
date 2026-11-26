@@ -1,4 +1,24 @@
 <resources>
     <string name="app_name">agri_work_app</string>
     <string name="image_access_error">画像を読み込めませんでした。</string>
+    <string name="edit_work_history">作業記録を編集</string>
+    <string name="delete_work_history">作業記録を削除</string>
+    <string name="confirm_delete_work_history">削除しますか？</string>
+    <string name="delete_work_history_failed">作業記録を削除できませんでした。</string>
+    <string name="save_work_history_failed">作業記録を保存できませんでした。</string>
+    <string name="work_history_not_found">作業記録が見つかりませんでした。</string>
+    <string name="answer_yes">はい</string>
+    <string name="answer_no">いいえ</string>
+    <string name="edit_history_title">編集画面</string>
+    <string name="work_datetime">作業日時</string>
+    <string name="choose_work_date">日付を選択</string>
+    <string name="choose_work_time">時刻を選択</string>
+    <string name="work_job">作業内容</string>
+    <string name="work_memo">作業詳細（メモ）</string>
+    <string name="work_status">状態</string>
+    <string name="work_started">開始</string>
+    <string name="work_finished">終了</string>
+    <string name="work_photo">写真</string>
+    <string name="choose_work_photo">写真を選択</string>
+    <string name="remove_work_photo">写真を外す</string>
 </resources>

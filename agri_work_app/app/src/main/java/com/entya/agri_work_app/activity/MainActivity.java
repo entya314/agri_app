@@ -20,8 +20,6 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import androidx.activity.EdgeToEdge;
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -32,6 +30,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import com.bumptech.glide.Glide;
 import com.entya.agri_work_app.database.DBHelper;
 import com.entya.agri_work_app.R;
+import com.entya.agri_work_app.model.WorkHistory;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -125,22 +124,20 @@ public class MainActivity extends AppCompatActivity {
         //開始ボタン
         Button start_button = findViewById(R.id.start_button);
         start_button.setOnClickListener(v -> {
-            registerData("開始");
+            registerData(WorkHistory.STATUS_STARTED);
         });
 
 
         //終了ボタン
         Button finish_button = findViewById(R.id.finish_button);
         finish_button.setOnClickListener(v -> {
-            registerData("終了");
+            registerData(WorkHistory.STATUS_FINISHED);
         });
 
         //画面登録ボタン
         Button buttonImage = findViewById(R.id.imageButton);
 
-        buttonImage.setOnClickListener(v -> {
-            imagePicker.launch(new String[]{"image/*"});
-        });
+        buttonImage.setOnClickListener(v -> imagePicker.launch());
 
         //テキスト設定
         SharedPreferences prefs = getSharedPreferences("save_data", MODE_PRIVATE);
@@ -196,33 +193,18 @@ public class MainActivity extends AppCompatActivity {
         prefs.edit().putString("job_save", t_job_s).apply();
 
         //終了ならテキストを空にする
-        if(Objects.equals(status_s, "終了")){
+        if(Objects.equals(status_s, WorkHistory.STATUS_FINISHED)){
             t_job.setText("");
             t_memo.setText("");
         }
     }
 
     //画像取得処理
-    private final ActivityResultLauncher<String[]> imagePicker =
-            registerForActivityResult(
-                    new ActivityResultContracts.OpenDocument(),
-                    uri -> {
-                        if (uri == null) {
-                            return;
-                        }
-                        try {
-                            getContentResolver().takePersistableUriPermission(
-                                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        } catch (SecurityException | IllegalArgumentException e) {
-                            Toast.makeText(this, R.string.image_access_error, Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-
-                        selectedImageUri = uri;
-                        ImageView imageView = findViewById(R.id.imageView3);
-                        Glide.with(this).asBitmap().load(uri).into(imageView);
-                    }
-            );
+    private final PhotoPicker imagePicker = new PhotoPicker(this, uri -> {
+        selectedImageUri = uri;
+        ImageView imageView = findViewById(R.id.imageView3);
+        Glide.with(this).asBitmap().load(uri).into(imageView);
+    });
 
     //CSV出力
     private void exportCSV() {

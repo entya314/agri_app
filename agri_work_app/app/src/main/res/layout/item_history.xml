@@ -4,52 +4,93 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/recyclerView_id"
     android:layout_width="match_parent"
-    android:layout_height="300px"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="6dp"
     android:background="@drawable/item_border">
 
     <TextView
         android:id="@+id/t_date_i"
-        android:layout_width="220dp"
-        android:layout_height="25dp"
-        android:layout_marginTop="4dp"
-        android:text="TextView"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="8dp"
+        app:layout_constraintEnd_toStartOf="@id/t_status_i"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toTopOf="parent"
+        tools:text="2026-11-27 08:00:00" />
+
+    <TextView
+        android:id="@+id/t_status_i"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:maxWidth="100dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        tools:text="@string/work_started" />
 
     <TextView
         android:id="@+id/t_job_i"
-        android:layout_width="216dp"
-        android:layout_height="19dp"
-        android:layout_marginTop="4dp"
-        android:text="TextView"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:layout_marginEnd="8dp"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:textStyle="bold"
+        app:layout_constraintEnd_toStartOf="@id/t_image"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/t_date_i" />
 
     <TextView
         android:id="@+id/t_memo_i"
-        android:layout_width="215dp"
-        android:layout_height="83dp"
-        android:layout_marginTop="56dp"
-        android:text="TextView"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
-
-    <TextView
-        android:id="@+id/t_status_i"
-        android:layout_width="100dp"
-        android:layout_height="25dp"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:text="TextView"
-        app:layout_constraintStart_toEndOf="@+id/t_date_i"
-        app:layout_constraintTop_toTopOf="parent" />
+        android:layout_marginEnd="8dp"
+        android:ellipsize="end"
+        android:maxLines="4"
+        app:layout_constraintEnd_toStartOf="@id/t_image"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/t_job_i" />
 
     <ImageView
         android:id="@+id/t_image"
-        android:layout_width="129dp"
-        android:layout_height="105dp"
-        android:layout_marginStart="220dp"
-        android:layout_marginTop="36dp"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
+        android:layout_width="112dp"
+        android:layout_height="96dp"
+        android:layout_marginTop="8dp"
+        android:importantForAccessibility="no"
+        android:scaleType="fitCenter"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/t_date_i"
         tools:srcCompat="@tools:sample/avatars" />
+
+    <androidx.constraintlayout.widget.Barrier
+        android:id="@+id/history_content_bottom"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:barrierDirection="bottom"
+        app:constraint_referenced_ids="t_memo_i,t_image" />
+
+    <ImageButton
+        android:id="@+id/edit_work_history"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/edit_work_history"
+        app:srcCompat="@drawable/ic_edit_history"
+        app:tint="?attr/colorOnSurface"
+        app:layout_constraintEnd_toStartOf="@id/delete_work_history"
+        app:layout_constraintTop_toBottomOf="@id/history_content_bottom" />
+
+    <ImageButton
+        android:id="@+id/delete_work_history"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/delete_work_history"
+        app:srcCompat="@drawable/ic_delete_history"
+        app:tint="?attr/colorOnSurface"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/history_content_bottom" />
 </androidx.constraintlayout.widget.ConstraintLayout>
