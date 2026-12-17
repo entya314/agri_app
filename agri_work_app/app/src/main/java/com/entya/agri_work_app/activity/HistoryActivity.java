@@ -1,95 +1,80 @@
 package com.entya.agri_work_app.activity;
+
 import android.content.Intent;
-import android.database.Cursor;
-import android.database.sqlite.SQLiteDatabase;
-
-import androidx.recyclerview.widget.LinearLayoutManager;
-import androidx.recyclerview.widget.RecyclerView;
-
-import java.util.ArrayList;
 import android.os.Bundle;
-import android.widget.Button;
+import android.widget.LinearLayout;
 
-import androidx.activity.EdgeToEdge;
-import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 
-import com.entya.agri_work_app.database.DBHelper;
 import com.entya.agri_work_app.R;
-import com.entya.agri_work_app.adapter.WorkHistoryAdapter;
-import com.entya.agri_work_app.model.WorkHistory;
+import com.entya.agri_work_app.ui.Photos;
+import com.entya.agri_work_app.ui.Screen;
 
-public class HistoryActivity extends AppCompatActivity {
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+
+public class HistoryActivity extends Screen {
+    private final ActivityResultLauncher<String> export =
+            registerForActivityResult(
+                    new ActivityResultContracts.CreateDocument("text/csv"),
+                    uri -> {
+                        if (uri == null) return;
+                        Photos.IO.execute(
+                                () -> {
+                                    try (OutputStreamWriter out =
+                                            new OutputStreamWriter(
+                                                    getContentResolver().openOutputStream(uri),
+                                                    StandardCharsets.UTF_8)) {
+                                        db.csv(out);
+                                    } catch (Exception e) {
+                                        runOnUiThread(() -> note("CSVを保存できませんでした"));
+                                        return;
+                                    }
+                                    runOnUiThread(() -> note("CSVを保存しました"));
+                                });
+                    });
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        heading("作業履歴");
+        pad(bottom, 16, 10);
+        button(
+                bottom,
+                "全期間のCSVを出力",
+                R.drawable.ic_book,
+                LIGHT,
+                () -> export.launch("farm-diary.csv"));
+    }
 
-        EdgeToEdge.enable(this);
-        setContentView(R.layout.activity_second);
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main), (v, insets) -> {
-            Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
-            return insets;
-        });
-
-        //ボタン遷移設定
-        Button button = findViewById(R.id.button_se);
-        button.setOnClickListener(v -> {
-            Intent intent = new Intent( HistoryActivity.this, MainActivity.class);
-            startActivity(intent);
-        });
-
-
-        RecyclerView recyclerView = findViewById(R.id.table_id);
-        recyclerView.setLayoutManager(new LinearLayoutManager(this));
-
-        DBHelper helper = new DBHelper(this);
-        SQLiteDatabase db = helper.getReadableDatabase();
-
-        ArrayList<WorkHistory> list = new ArrayList<>();
-
-        Cursor cursor = db.query(
-                "work_history",
-                null,
-                null,
-                null,
-                null,
-                null,
-                "id DESC"
-        );
-
-        while (cursor.moveToNext()) {
-
-            String date_s = cursor.getString(
-                    cursor.getColumnIndexOrThrow("date")
-            );
-
-            String job_s = cursor.getString(
-                    cursor.getColumnIndexOrThrow("job")
-            );
-
-            String memo_s = cursor.getString(
-                    cursor.getColumnIndexOrThrow("memo")
-            );
-
-            String image_path = cursor.getString(
-                    cursor.getColumnIndexOrThrow("image_path")
-            );
-
-
-            String state_s = cursor.getString(
-                    cursor.getColumnIndexOrThrow("state")
-            );
-
-            list.add(new WorkHistory(date_s, job_s, memo_s,image_path,state_s));
+    @Override
+    protected void onResume() {
+        super.onResume();
+        body.removeAllViews();
+        for (String[] item : db.history()) {
+            LinearLayout c = card(body);
+            LinearLayout line = row(c);
+            stretch(text(line, item[0].replace('-', '/'), 17, INK, true));
+            text(
+                    line,
+                    item[2] + "件" + (item[2].equals(item[3]) ? "" : "  •  作業中"),
+                    14,
+                    GREEN,
+                    true);
+            space(c, 6);
+            text(c, item[1], 16, MUTE, false);
+            c.setOnClickListener(
+                    v -> {
+                        startActivity(
+                                new Intent(this, MainActivity.class)
+                                        .putExtra("day", item[0])
+                                        .addFlags(
+                                                Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                                        | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                        finish();
+                    });
         }
-
-        cursor.close();
-
-        WorkHistoryAdapter adapter = new WorkHistoryAdapter(list);
-        recyclerView.setAdapter(adapter);
+        if (body.getChildCount() == 0) text(body, "作業を記録すると、ここに日付順に並びます。", 16, MUTE, false);
     }
 }

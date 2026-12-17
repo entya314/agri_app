@@ -1,266 +1,627 @@
 package com.entya.agri_work_app.activity;
-import android.content.SharedPreferences;
-import android.database.Cursor;
-import android.os.Build;
-import android.widget.EditText;
-import android.content.ContentValues;
-import android.database.sqlite.SQLiteDatabase;
-import android.os.Bundle;
-import android.content.Intent;
-import android.widget.Button;
-import android.widget.ImageView;
-import android.widget.Toast;
-import android.net.Uri;
-import android.provider.MediaStore;
-import android.app.TimePickerDialog;
 
-import java.util.Calendar;
-import java.io.IOException;
-import java.io.OutputStream;
-import java.io.OutputStreamWriter;
-import java.nio.charset.StandardCharsets;
-import androidx.activity.EdgeToEdge;
+import static com.entya.agri_work_app.data.Journal.*;
+
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.PopupMenu;
+import android.widget.TextView;
+
+import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
-import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowCompat;
-import androidx.core.view.WindowInsetsCompat;
-import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.appcompat.app.AlertDialog;
+import androidx.core.content.FileProvider;
+import androidx.lifecycle.MutableLiveData;
+import androidx.lifecycle.ViewModel;
+import androidx.lifecycle.ViewModelProvider;
 
-import com.entya.agri_work_app.database.DBHelper;
 import com.entya.agri_work_app.R;
+import com.entya.agri_work_app.blog.Account;
+import com.entya.agri_work_app.blog.SyncWorker;
+import com.entya.agri_work_app.ui.Photos;
+import com.entya.agri_work_app.ui.Screen;
 
+import java.io.File;
+import java.io.IOException;
 import java.text.SimpleDateFormat;
-import java.util.Date;
+import java.util.Calendar;
 import java.util.Locale;
-import java.util.Objects;
+import java.util.function.Consumer;
 
-public class MainActivity extends AppCompatActivity {
-
-    private DBHelper dbHelper;
-    private Uri selectedImageUri;
-
-    @Override
-    //画面描画時に実行
-    protected void onResume() {
-        super.onResume();
-
-        //現在時刻を取得し、HH:mm形式に整形して表示
-        EditText editTime = findViewById(R.id.t_date);
-
-        String currentTime = new SimpleDateFormat(
-                "HH:mm",
-                Locale.getDefault()
-        ).format(new Date());
-
-        editTime.setText(currentTime);
-    }
+public class MainActivity extends Screen {
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable saveText = () -> persist(0);
+    private Work work;
+    private Day diary;
+    private boolean pending;
+    private String capture;
+    private int insertAt;
+    private TextView status;
+    private LinearLayout buttons;
+    private boolean typing;
+    private final OnBackPressedCallback returnToDay =
+            new OnBackPressedCallback(false) {
+                @Override
+                public void handleOnBackPressed() {
+                    if (!task.running) load(day, 0);
+                }
+            };
 
     @Override
-    //初回起動時に実行
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-
-        //ナビゲーションバー非表示
-        WindowInsetsControllerCompat controller =
-                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-
-        controller.hide(WindowInsetsCompat.Type.navigationBars());
-        controller.setSystemBarsBehavior(
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        );
-
-        //画面設定
-        EdgeToEdge.enable(this);
-        setContentView(R.layout.activity_main);
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main), (v, insets) -> {
-            Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
-            return insets;
-        });
-
-        //DB設定
-        dbHelper = new DBHelper(this);
-        SQLiteDatabase db = dbHelper.getWritableDatabase();
-
-        //ボタン遷移設定
-        Button button = findViewById(R.id.list_button);
-        button.setOnClickListener(v -> {
-            Intent intent = new Intent(MainActivity.this, HistoryActivity.class);
-            startActivity(intent);
-        });
-
-        //時刻設定
-        EditText editTime = findViewById(R.id.t_date);
-        Calendar now = Calendar.getInstance();
-        int hour = now.get(Calendar.HOUR_OF_DAY);
-        int minute = now.get(Calendar.MINUTE);
-
-        editTime.setText(String.format("%02d:%02d", hour, minute));
-
-        editTime.setOnClickListener(v -> {
-            TimePickerDialog dialog = new TimePickerDialog(
-                    this,
-                    (view, h, m) -> editTime.setText(
-                            String.format("%02d:%02d", h, m)
-                    ),
-                    hour,
-                    minute,
-                    true
-            );
-
-            dialog.show();
-        });
-
-        //CSVボタン
-        Button csv_button = findViewById(R.id.export_csv);
-
-        csv_button.setOnClickListener(v -> {
-            exportCSV();
-        });
-
-        //開始ボタン
-        Button start_button = findViewById(R.id.start_button);
-        start_button.setOnClickListener(v -> {
-            registerData("開始");
-        });
-
-
-        //終了ボタン
-        Button finish_button = findViewById(R.id.finish_button);
-        finish_button.setOnClickListener(v -> {
-            registerData("終了");
-        });
-
-        //画面登録ボタン
-        Button buttonImage = findViewById(R.id.imageButton);
-
-        buttonImage.setOnClickListener(v -> {
-            imagePicker.launch("image/*");
-        });
-
-        //テキスト設定
-        SharedPreferences prefs = getSharedPreferences("save_data", MODE_PRIVATE);
-        String text = prefs.getString("job_save", "");
-
-        EditText editTextWork = findViewById(R.id.t_job);
-        editTextWork.setText(text);
+    protected void keyboardChanged(boolean visible) {
+        typing = visible;
+        top.setVisibility(visible ? View.GONE : View.VISIBLE);
+        if (buttons != null) buttons.setVisibility(visible ? View.GONE : View.VISIBLE);
     }
 
-    /** テーブル登録*/
-    private void registerData(String status_s) {
+    private ImportTask task;
 
-        EditText t_job = findViewById(R.id.t_job);
-        EditText t_memo = findViewById(R.id.t_memo);
-        EditText t_date = findViewById(R.id.t_date);
-
-        String t_job_s = t_job.getText().toString();
-        String t_memo_s = t_memo.getText().toString();
-        String t_date_s = t_date.getText().toString();
-
-        ContentValues values = new ContentValues();
-
-        //現在日付取得
-        String currentDate = new SimpleDateFormat(
-                "yyyy-MM-dd",
-                Locale.getDefault()
-        ).format(new Date());
-
-        // 日付 + 画面で指定した時刻
-        String dateTime = currentDate + " " + t_date_s + ":00";
-
-        values.put("date", dateTime);
-        values.put("job", t_job_s);
-        values.put("memo", t_memo_s);
-        values.put("state", status_s);
-        String image_uri = "";
-        if (selectedImageUri != null)
-        {
-            image_uri = selectedImageUri.toString();
-        }
-        values.put("image_path",image_uri);
-
-        SQLiteDatabase db = dbHelper.getWritableDatabase();
-
-        long result = db.insert("work_history", null, values);
-
-        if (result != -1) {
-            Toast.makeText(this, "登録完了しました。", Toast.LENGTH_SHORT).show();
-        }
-
-        //記載した内容を保存
-        SharedPreferences prefs = getSharedPreferences("save_data", MODE_PRIVATE);
-        prefs.edit().putString("job_save", t_job_s).apply();
-
-        //終了ならテキストを空にする
-        if(Objects.equals(status_s, "終了")){
-            t_job.setText("");
-            t_memo.setText("");
-        }
+    public static class ImportTask extends ViewModel {
+        final MutableLiveData<String> photo = new MutableLiveData<>();
+        boolean running;
     }
 
-    //画像取得処理
-    private final ActivityResultLauncher<String> imagePicker =
+    private final ActivityResultLauncher<String> gallery =
             registerForActivityResult(
                     new ActivityResultContracts.GetContent(),
                     uri -> {
-                        if (uri != null) {
-                            ImageView imageView = findViewById(R.id.imageView3);
-                            imageView.setImageURI(uri);
-                            selectedImageUri = uri;
-                        }
+                        if (uri != null && "content".equals(uri.getScheme())) importPhoto(uri);
+                    });
+    private final ActivityResultLauncher<Uri> camera =
+            registerForActivityResult(
+                    new ActivityResultContracts.TakePicture(),
+                    ok -> {
+                        if (capture == null) return;
+                        File file = new File(capture);
+                        if (ok) importPhoto(Uri.fromFile(file));
+                        else file.delete();
+                        capture = null;
+                    });
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        day = day == null ? today() : day;
+        getOnBackPressedDispatcher().addCallback(this, returnToDay);
+        task = new ViewModelProvider(this).get(ImportTask.class);
+        if (state != null) {
+            insertAt = state.getInt("index");
+            capture = state.getString("capture");
+        }
+        load(day, state == null ? 0 : state.getLong("id"));
+        task.photo.observe(
+                this,
+                name -> {
+                    if (name == null) return;
+                    task.photo.setValue(null);
+                    task.running = false;
+                    getWindow()
+                            .clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+                    if (name.isEmpty()) {
+                        note("画像を取り込めませんでした");
+                        render(null);
+                        return;
                     }
-            );
+                    Block photo = new Block();
+                    photo.image = true;
+                    photo.content = name;
+                    int i = Math.min(work.blocks.size(), insertAt);
+                    if (i > 0
+                            && !work.blocks.get(i - 1).image
+                            && work.blocks.get(i - 1).content.isEmpty()) i--;
+                    work.blocks.add(i, photo);
+                    Block next = new Block();
+                    if (i + 1 < work.blocks.size()
+                            && !work.blocks.get(i + 1).image
+                            && work.blocks.get(i + 1).content.isEmpty())
+                        next = work.blocks.get(i + 1);
+                    else work.blocks.add(i + 1, next);
+                    persist(0);
+                    render(next);
+                });
+    }
 
-    //CSV出力
-    private void exportCSV() {
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        load(intent.getStringExtra("day"), 0);
+    }
 
-        DBHelper dbHelper = new DBHelper(this);
-        SQLiteDatabase db = dbHelper.getReadableDatabase();
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        flush();
+        state.putLong("id", work.id);
+        state.putString("capture", capture);
+        state.putInt("index", insertAt);
+        super.onSaveInstanceState(state);
+    }
 
-        Cursor cursor = db.rawQuery("SELECT * FROM work_history", null);
+    @Override
+    protected void onPause() {
+        flush();
+        handler.removeCallbacks(refresh);
+        super.onPause();
+    }
 
-        ContentValues values = new ContentValues();
-        values.put(MediaStore.Downloads.DISPLAY_NAME, "work_history.csv");
-        values.put(MediaStore.Downloads.MIME_TYPE, "text/csv");
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refresh.run();
+    }
 
-        Uri uri = null;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            uri = getContentResolver().insert(
-                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                    values
-            );
+    private final Runnable refresh =
+            new Runnable() {
+                @Override
+                public void run() {
+                    if (status != null) status.setText(articleLabel(db.status(day)));
+                    handler.postDelayed(this, 4000);
+                }
+            };
+
+    private String articleLabel(String message) {
+        if (!Account.configured(this) || message.isEmpty())
+            return (day.equals(today()) ? "今日" : label(day)) + "の記事を確認";
+        if (message.length() > 10) message = "要確認";
+        return message + "  ·  記事を確認";
+    }
+
+    private void load(String date, long id) {
+        flush();
+        day = date;
+        diary = db.read(day);
+        work = new Work();
+        for (Work w : diary.works) if (id == 0 ? !w.done : w.id == id) work = w;
+        if (work.blocks.isEmpty()) work.blocks.add(new Block());
+        render(null);
+        scroll.scrollTo(0, 0);
+    }
+
+    private void changed() {
+        if (work.id == 0) {
+            persist(0);
+            return;
         }
+        pending = true;
+        handler.removeCallbacks(saveText);
+        handler.postDelayed(saveText, 280);
+    }
 
-        try {
-            OutputStream outputStream =
-                    getContentResolver().openOutputStream(uri);
+    private void flush() {
+        if (pending) persist(0);
+    }
 
-            OutputStreamWriter writer =
-                    new OutputStreamWriter(outputStream, StandardCharsets.UTF_8);
+    private TextView hours;
 
-            writer.write("id,date,job,memo,state,image_url\n");
+    private void persist(long deleted) {
+        handler.removeCallbacks(saveText);
+        pending = false;
+        if (work.id == 0) work.start = now();
+        db.save(day, day, work, deleted);
+        hours.setText(work.hours());
+    }
 
-            while (cursor.moveToNext()) {
-                writer.write(cursor.getString(0) + ",");
-                writer.write(cursor.getString(1) + ",");
-                writer.write(cursor.getString(2) + ",");
-                writer.write(cursor.getString(3) + ",");
-                writer.write(cursor.getString(4) + ",");
-                writer.write(cursor.getString(5) + "\n");
+    private void render(Block focus) {
+        int y = scroll.getScrollY();
+        top.removeAllViews();
+        body.removeAllViews();
+        bottom.removeAllViews();
+        status = null;
+        returnToDay.setEnabled(work.done || task.running);
+        if (work.done) headingEdit();
+        else {
+            LinearLayout bar = row(top);
+            pad(bar, 15, 2);
+            TextView title = stretch(text(bar, "畑の作業日誌", 19, INK, true));
+            icon(title, R.drawable.ic_leaf);
+            symbol(bar, R.drawable.ic_book, "作業履歴", () -> open(HistoryActivity.class));
+            symbol(bar, R.drawable.ic_settings, "設定", () -> open(SettingsActivity.class));
+            LinearLayout dates = row(top);
+            pad(dates, 12, 0);
+            symbol(dates, R.drawable.ic_back, "前日", () -> shift(-1));
+            String date =
+                    new SimpleDateFormat("M月d日（E）", Locale.JAPAN).format(calendar(day).getTime());
+            String prefix = day.equals(today()) ? "今日  " : day.substring(0, 4) + "年";
+            TextView center =
+                    stretch(
+                            button(
+                                    dates,
+                                    prefix + date,
+                                    0,
+                                    0,
+                                    () -> chooseDate(day, d -> load(d, 0))));
+            center.setTextSize(18);
+            symbol(dates, R.drawable.ic_next, "翌日", () -> shift(1));
+            rule(top);
+            LinearLayout summary = row(body);
+            int minutes = 0;
+            for (Work w : diary.completed()) minutes += w.end - w.start;
+            stretch(text(summary, "完了  " + diary.completed().size() + "件", 14, MUTE, true));
+            if (!day.equals(today())) button(summary, "今日に戻る", 0, 0, () -> load(today(), 0));
+            else text(summary, minutes / 60 + "時間 " + minutes % 60 + "分", 14, MUTE, true);
+            space(body, 10);
+            for (Work w : diary.completed()) {
+                LinearLayout c = card(body);
+                LinearLayout r = row(c);
+                icon(text(r, "", 14, GREEN, true), R.drawable.ic_check);
+                LinearLayout info = stretch(column(r, 0));
+                text(info, w.heading(), 17, INK, true);
+                int count = 0;
+                for (Block b : w.blocks) if (b.image) count++;
+                text(info, w.hours() + (count > 0 ? "    写真 " + count + "枚" : ""), 14, MUTE, false);
+                icon(text(r, "", 15, MUTE, false), R.drawable.ic_next);
+                c.setOnClickListener(v -> load(day, w.id));
             }
-
-            writer.close();
-            cursor.close();
-
-            Toast.makeText(this,
-                    "DownloadsにCSVを保存しました",
-                    Toast.LENGTH_LONG).show();
-
-        } catch (IOException e) {
-            e.printStackTrace();
         }
+        LinearLayout editor = card(body);
+        LinearLayout header = row(editor);
+        TextView tag =
+                text(header, work.done ? "完了" : work.id == 0 ? "新しい作業" : "作業中", 13, GREEN, true);
+        pad(tag, 9, 5);
+        tag.setBackground(box(LIGHT, 8, 0));
+        hours =
+                stretch(
+                        button(
+                                header,
+                                work.id == 0 ? "日時を指定" : work.hours(),
+                                R.drawable.ic_clock,
+                                0,
+                                this::editDate));
+        if (!work.done) symbol(header, R.drawable.ic_more, "作業メニュー", this::discard);
+        EditText name =
+                input(
+                        editor,
+                        work.name,
+                        "作業名を入力",
+                        21,
+                        false,
+                        s -> {
+                            work.name = s;
+                            changed();
+                            if (!work.done) tag.setText("作業中");
+                        });
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        rule(editor);
+        EditText target = null;
+        for (Block block : work.blocks) {
+            LinearLayout container = column(editor, 0);
+            if (!block.visible) {
+                container.setBackground(box(0xfffff3e7, 8, 0));
+                pad(container, 6, 3);
+                text(container, "ブログから除外", 13, WARN, true);
+            }
+            LinearLayout line = row(container);
+            if (block.image) {
+                stretch(text(line, "写真", 14, MUTE, true));
+            } else {
+                EditText e =
+                        stretch(
+                                input(
+                                        line,
+                                        block.content,
+                                        "気づいたことを入力…",
+                                        17,
+                                        true,
+                                        s -> {
+                                            block.content = s;
+                                            changed();
+                                            if (!work.done) tag.setText("作業中");
+                                        }));
+                if (block == focus) target = e;
+            }
+            TextView menu = symbol(line, R.drawable.ic_more, "ブロックの操作", () -> {});
+            menu.setOnClickListener(v -> options(v, block));
+            if (block.image) {
+                Photos.show(this, container, block.content, 220);
+                space(container, 8);
+            }
+            if (block != work.blocks.get(work.blocks.size() - 1)) rule(editor);
+        }
+        if (!work.done && work.id == 0 && diary.completed().isEmpty())
+            text(body, "文章や写真だけでも記録できます。入力すると自動で保存します。", 14, MUTE, false);
+        rule(bottom);
+        LinearLayout actions = row(bottom);
+        pad(actions, 10, 2);
+        stretch(button(actions, "文章", R.drawable.ic_text, 0, () -> insertText(work.blocks.size())));
+        stretch(button(actions, "撮影", R.drawable.ic_camera, 0, this::takePhoto));
+        stretch(button(actions, "画像", R.drawable.ic_photo, 0, () -> pick(work.blocks.size())));
+        LinearLayout footer = column(bottom, 0);
+        buttons = footer;
+        keyboardChanged(typing);
+        pad(footer, 16, 0);
+        button(
+                footer,
+                task.running ? "写真を保存中…" : work.done ? "編集を完了" : "作業完了",
+                R.drawable.ic_check,
+                GREEN,
+                this::finishWork);
+        if (!work.done && !diary.completed().isEmpty()) {
+            status =
+                    button(
+                            footer,
+                            articleLabel(diary.status),
+                            R.drawable.ic_book,
+                            0,
+                            () -> open(PreviewActivity.class));
+        } else space(footer, 10);
+        if (task.running)
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        if (target != null) {
+            EditText field = target;
+            field.requestFocus();
+            field.post(
+                    () -> {
+                        field.requestRectangleOnScreen(
+                                new android.graphics.Rect(
+                                        0, 0, field.getWidth(), field.getHeight()));
+                        if (work.blocks.contains(focus)
+                                && (work.blocks.indexOf(focus) == 0
+                                        || !work.blocks.get(work.blocks.indexOf(focus) - 1).image))
+                            getSystemService(InputMethodManager.class).showSoftInput(field, 0);
+                    });
+        } else scroll.scrollTo(0, y);
+    }
+
+    private void headingEdit() {
+        LinearLayout bar = row(top);
+        symbol(bar, R.drawable.ic_back, "日誌に戻る", () -> load(day, 0));
+        text(bar, label(day) + "の作業を編集", 18, INK, true);
+    }
+
+    private void insertText(int index) {
+        Block b = new Block();
+        if (index == work.blocks.size()
+                && index > 0
+                && work.blocks.get(index - 1).content.isEmpty()) b = work.blocks.get(index - 1);
+        else {
+            work.blocks.add(index, b);
+            persist(0);
+        }
+        render(b);
+    }
+
+    private void options(View anchor, Block b) {
+        int i = work.blocks.indexOf(b);
+        PopupMenu menu = new PopupMenu(this, anchor);
+        String[] labels = {
+            "上に移動", "下に移動", "上に文章を追加", "上に画像を追加", b.visible ? "ブログから除外" : "ブログに掲載", "削除"
+        };
+        for (int k = 0; k < labels.length; k++) menu.getMenu().add(0, k, k, labels[k]);
+        menu.getMenu().getItem(0).setEnabled(i > 0);
+        menu.getMenu().getItem(1).setEnabled(i + 1 < work.blocks.size());
+        menu.setOnMenuItemClickListener(
+                item -> {
+                    switch (item.getItemId()) {
+                        case 0:
+                        case 1:
+                            java.util.Collections.swap(
+                                    work.blocks, i, i + (item.getItemId() == 0 ? -1 : 1));
+                            break;
+                        case 2:
+                            insertText(i);
+                            return true;
+                        case 3:
+                            pick(i);
+                            return true;
+                        case 4:
+                            b.visible = !b.visible;
+                            break;
+                        case 5:
+                            new AlertDialog.Builder(this)
+                                    .setMessage("このブロックを削除しますか？")
+                                    .setNegativeButton("戻る", null)
+                                    .setPositiveButton(
+                                            "削除",
+                                            (dialog, which) -> {
+                                                work.blocks.remove(b);
+                                                if (work.blocks.isEmpty())
+                                                    work.blocks.add(new Block());
+                                                persist(b.id);
+                                                if (b.image) Photos.file(this, b.content).delete();
+                                                render(null);
+                                            })
+                                    .show();
+                            return true;
+                    }
+                    persist(0);
+                    render(null);
+                    return true;
+                });
+        menu.show();
+    }
+
+    private void discard() {
+        new AlertDialog.Builder(this)
+                .setMessage("入力中の作業を破棄しますか？")
+                .setNegativeButton("戻る", null)
+                .setPositiveButton(
+                        "破棄",
+                        (dialog, which) -> {
+                            flush();
+                            db.discard(work.id);
+                            for (Block b : work.blocks)
+                                if (b.image) Photos.file(this, b.content).delete();
+                            load(day, 0);
+                        })
+                .show();
+    }
+
+    private void pick(int index) {
+        insertAt = index;
+        try {
+            gallery.launch("image/*");
+        } catch (android.content.ActivityNotFoundException e) {
+            note("画像を選択できません");
+        }
+    }
+
+    private void takePhoto() {
+        insertAt = work.blocks.size();
+        try {
+            File folder = new File(getCacheDir(), "capture");
+            if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException();
+            File file = File.createTempFile("camera-", ".jpg", folder);
+            capture = file.getPath();
+            camera.launch(FileProvider.getUriForFile(this, getPackageName() + ".camera", file));
+        } catch (Exception e) {
+            note("カメラを起動できません");
+        }
+    }
+
+    private void importPhoto(Uri uri) {
+        task.running = true;
+        render(null);
+        Context context = getApplicationContext();
+        ImportTask active = task;
+        Photos.IO.execute(
+                () -> {
+                    try {
+                        active.photo.postValue(Photos.store(context, uri, Account.size(context)));
+                    } catch (Exception e) {
+                        active.photo.postValue("");
+                    } finally {
+                        if ("file".equals(uri.getScheme())
+                                && uri.getPath() != null
+                                && uri.getPath()
+                                        .startsWith(
+                                                new File(context.getCacheDir(), "capture").getPath()
+                                                        + "/")) new File(uri.getPath()).delete();
+                    }
+                });
+    }
+
+    private Calendar calendar(String date) {
+        Calendar c = Calendar.getInstance();
+        c.set(
+                Integer.parseInt(date.substring(0, 4)),
+                Integer.parseInt(date.substring(5, 7)) - 1,
+                Integer.parseInt(date.substring(8)));
+        return c;
+    }
+
+    private void shift(int offset) {
+        Calendar c = calendar(day);
+        c.add(Calendar.DAY_OF_MONTH, offset);
+        load(new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.getTime()), 0);
+    }
+
+    private void chooseDate(String date, Consumer<String> action) {
+        Calendar c = calendar(date);
+        new DatePickerDialog(
+                        this,
+                        (v, y, m, d) ->
+                                action.accept(
+                                        String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d)),
+                        c.get(Calendar.YEAR),
+                        c.get(Calendar.MONTH),
+                        c.get(Calendar.DAY_OF_MONTH))
+                .show();
+    }
+
+    private void editDate() {
+        LinearLayout fields = column(null, 20);
+        String[] date = {day};
+        int[] minutes = {work.id == 0 ? now() : work.start, work.end};
+        TextView picker = button(fields, day, R.drawable.ic_calendar, LIGHT, () -> {});
+        picker.setOnClickListener(
+                v ->
+                        chooseDate(
+                                date[0],
+                                s -> {
+                                    date[0] = s;
+                                    picker.setText(s);
+                                }));
+        for (int index = 0; index < 2; index++) {
+            int i = index;
+            String prefix = i == 0 ? "開始    " : "終了    ";
+            TextView t =
+                    button(
+                            fields,
+                            prefix + (minutes[i] < 0 ? "完了時に記録" : time(minutes[i])),
+                            R.drawable.ic_clock,
+                            0,
+                            () -> {});
+            t.setOnClickListener(
+                    v -> {
+                        int start = minutes[i] < 0 ? now() : minutes[i];
+                        new TimePickerDialog(
+                                        this,
+                                        (view, h, m) -> {
+                                            minutes[i] = h * 60 + m;
+                                            t.setText(
+                                                    getString(
+                                                            R.string.time_label,
+                                                            prefix,
+                                                            time(minutes[i])));
+                                        },
+                                        start / 60,
+                                        start % 60,
+                                        true)
+                                .show();
+                    });
+        }
+        AlertDialog dialog =
+                new AlertDialog.Builder(this)
+                        .setTitle("作業日時")
+                        .setView(fields)
+                        .setNegativeButton("戻る", null)
+                        .setPositiveButton("保存", null)
+                        .show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(
+                        v -> {
+                            if (minutes[1] >= 0 && minutes[1] < minutes[0]) {
+                                note("終了を開始以降にしてください");
+                                return;
+                            }
+                            boolean move = !date[0].equals(day);
+                            if (move && !work.done)
+                                for (Work w : db.read(date[0]).works)
+                                    if (!w.done) {
+                                        note("移動先に作業中の記録があります");
+                                        return;
+                                    }
+                            flush();
+                            work.start = minutes[0];
+                            work.end = minutes[1];
+                            db.save(day, date[0], work, 0);
+                            if (move && work.done) note("移動元のWordPress記事は自動変更されません。確認してください");
+                            dialog.dismiss();
+                            load(date[0], work.id);
+                        });
+    }
+
+    private void finishWork() {
+        if (task.running) return;
+        if (work.empty()) {
+            note("作業名、文章、写真のいずれかを入れてください");
+            return;
+        }
+        if (work.end < 0) work.end = now();
+        if (work.end < work.start) {
+            work.end = -1;
+            note("終了時刻を指定してください");
+            editDate();
+            return;
+        }
+        work.done = true;
+        persist(0);
+        SyncWorker.automatic(this, day);
+        getSystemService(InputMethodManager.class)
+                .hideSoftInputFromWindow(body.getWindowToken(), 0);
+        load(day, 0);
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
 }

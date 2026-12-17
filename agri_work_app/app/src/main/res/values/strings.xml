@@ -1,3 +1,4 @@
 <resources>
-    <string name="app_name">agri_work_app</string>
+    <string name="app_name">畑の作業日誌</string>
+    <string name="time_label">%1$s%2$s</string>
 </resources>

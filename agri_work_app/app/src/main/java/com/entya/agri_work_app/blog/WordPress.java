@@ -1,0 +1,106 @@
+package com.entya.agri_work_app.blog;
+
+import android.content.Context;
+import android.util.Base64;
+
+import com.entya.agri_work_app.data.Journal.Block;
+import com.entya.agri_work_app.ui.Photos;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
+import javax.net.ssl.HttpsURLConnection;
+
+public final class WordPress implements Publisher.Api {
+    private final Account account;
+    private final Context context;
+
+    public WordPress(Context context, Account account) {
+        this.context = context.getApplicationContext();
+        this.account = account;
+    }
+
+    public void verify() throws Exception {
+        request("/users/me", null, null).getLong("id");
+    }
+
+    @Override
+    public JSONObject read(long id) throws Exception {
+        return request("/posts/" + id + "?context=edit", null, null);
+    }
+
+    @Override
+    public JSONObject post(long id, JSONObject body) throws Exception {
+        return request("/posts" + (id == 0 ? "" : "/" + id) + "?context=edit", body, null);
+    }
+
+    @Override
+    public JSONObject upload(Block b) throws Exception {
+        return request("/media", null, Photos.file(context, b.content));
+    }
+
+    private JSONObject request(String path, JSONObject body, File file) throws Exception {
+        HttpsURLConnection conn =
+                (HttpsURLConnection)
+                        new URL(account.site + "/wp-json/wp/v2" + path).openConnection();
+        conn.setInstanceFollowRedirects(false);
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(30000);
+        conn.setUseCaches(false);
+        byte[] credentials =
+                (account.user + ":" + account.password).getBytes(StandardCharsets.UTF_8);
+        conn.setRequestProperty(
+                "Authorization", "Basic " + Base64.encodeToString(credentials, Base64.NO_WRAP));
+        conn.setRequestProperty("Accept", "application/json");
+        try {
+            if (file != null || body != null) {
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                if (file != null) {
+                    conn.setRequestProperty("Content-Type", "image/jpeg");
+                    conn.setRequestProperty(
+                            "Content-Disposition",
+                            "attachment; filename=\"" + file.getName() + "\"");
+                    conn.setFixedLengthStreamingMode(file.length());
+                    try (InputStream in = new FileInputStream(file);
+                            OutputStream out = conn.getOutputStream()) {
+                        transfer(in, out);
+                    }
+                } else {
+                    byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+                    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                    conn.setFixedLengthStreamingMode(bytes.length);
+                    try (OutputStream out = conn.getOutputStream()) {
+                        out.write(bytes);
+                    }
+                }
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                if (code == 429 || code >= 500) throw new IOException();
+                throw new Publisher.Stop("WordPress エラー " + code + "。URLと権限を確認してください");
+            }
+            try (InputStream in = conn.getInputStream();
+                    ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                transfer(in, out);
+                return new JSONObject(out.toString("UTF-8"));
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static void transfer(InputStream in, OutputStream out) throws IOException {
+        byte[] buffer = new byte[16384];
+        int n;
+        while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+    }
+}

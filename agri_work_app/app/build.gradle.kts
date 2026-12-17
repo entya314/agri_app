@@ -12,11 +12,13 @@ android {
         applicationId = "com.entya.agri_work_app"
         minSdk = 25
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+
+    testOptions.unitTests.isIncludeAndroidResources = true
 
     buildTypes {
         release {
@@ -33,10 +35,11 @@ android {
 
 dependencies {
     implementation(libs.activity.ktx)
+    implementation(libs.work)
+    implementation(libs.exif)
+    testImplementation(libs.robolectric)
     implementation(libs.appcompat)
-    implementation(libs.constraintlayout)
     implementation(libs.material)
-    implementation(libs.recyclerview)
     testImplementation(libs.junit)
     androidTestImplementation(libs.espresso.core)
     androidTestImplementation(libs.ext.junit)
