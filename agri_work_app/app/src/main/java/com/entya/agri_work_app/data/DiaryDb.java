@@ -22,7 +22,7 @@ public final class DiaryDb extends SQLiteOpenHelper {
     }
 
     DiaryDb(Context context) {
-        super(context, "diary.db", null, 1);
+        super(context, "diary.db", null, 2);
     }
 
     @Override
@@ -49,10 +49,21 @@ public final class DiaryDb extends SQLiteOpenHelper {
                     + " visible INTEGER, media INTEGER DEFAULT 0, url TEXT DEFAULT '', site TEXT"
                     + " DEFAULT '')");
         db.execSQL("CREATE INDEX block_order ON blocks(work,pos)");
+        createBreaks(db);
+    }
+
+    private static void createBreaks(SQLiteDatabase db) {
+        db.execSQL(
+                "CREATE TABLE breaks(id INTEGER PRIMARY KEY AUTOINCREMENT, work INTEGER NOT NULL"
+                    + " REFERENCES works(id) ON DELETE CASCADE, start INTEGER NOT NULL, end INTEGER"
+                    + " NOT NULL)");
+        db.execSQL("CREATE INDEX break_order ON breaks(work,start)");
     }
 
     @Override
-    public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {}
+    public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        if (oldVersion < 2) createBreaks(db);
+    }
 
     private void transaction(Runnable action) {
         SQLiteDatabase db = getWritableDatabase();
@@ -104,6 +115,14 @@ public final class DiaryDb extends SQLiteOpenHelper {
                             w.end = c.getInt(3);
                             w.done = c.getInt(4) != 0;
                             day.works.add(w);
+                            try (Cursor b =
+                                    query(
+                                            "SELECT start,end FROM breaks WHERE work=? ORDER BY"
+                                                + " start,id",
+                                            "" + w.id)) {
+                                while (b.moveToNext())
+                                    w.breaks.add(new Break(b.getInt(0), b.getInt(1)));
+                            }
                             try (Cursor b =
                                     query(
                                             "SELECT id,image,content,visible,media,url,site FROM"
@@ -169,6 +188,14 @@ public final class DiaryDb extends SQLiteOpenHelper {
                     row.put("done", w.done);
                     if (w.id == 0) w.id = db.insertOrThrow("works", null, row);
                     else db.update("works", row, "id=?", new String[] {"" + w.id});
+                    db.delete("breaks", "work=?", new String[] {"" + w.id});
+                    for (Break b : w.breaks) {
+                        ContentValues rest = new ContentValues();
+                        rest.put("work", w.id);
+                        rest.put("start", b.start);
+                        rest.put("end", b.end);
+                        db.insertOrThrow("breaks", null, rest);
+                    }
                     if (deletedBlock != 0)
                         db.delete("blocks", "id=?", new String[] {"" + deletedBlock});
                     int pos = 0;
@@ -241,10 +268,15 @@ public final class DiaryDb extends SQLiteOpenHelper {
     }
 
     public void csv(Writer out) throws IOException {
-        out.write("\ufeff日付,作業名,開始,終了,状態,順番,種類,内容,ブログ掲載\r\n");
+        out.write("\ufeff日付,作業名,開始,終了,状態,順番,種類,内容,ブログ掲載,休憩,作業時間（分）\r\n");
         try (Cursor c =
                 query(
-                        "SELECT day,name,start,end,done,pos,image,content,visible FROM works LEFT"
+                        "SELECT day,name,start,end,done,pos,image,content,visible,"
+                            + " (SELECT group_concat(printf('%02d:%02d〜%02d:%02d',"
+                            + " s/60,s%60,e/60,e%60),'、') FROM (SELECT b.start s,b.end e FROM"
+                            + " breaks b WHERE b.work=works.id ORDER BY b.start)),"
+                            + " end-start-(SELECT COALESCE(sum(b.end-b.start),0) FROM breaks b"
+                            + " WHERE b.work=works.id) FROM works LEFT"
                             + " JOIN blocks ON work=works.id AND content<>'' ORDER BY"
                             + " day,start,works.id,pos")) {
             while (c.moveToNext()) {
@@ -257,7 +289,9 @@ public final class DiaryDb extends SQLiteOpenHelper {
                     c.isNull(5) ? "" : "" + (c.getInt(5) + 1),
                     c.isNull(6) ? "" : c.getInt(6) == 1 ? "画像" : "文章",
                     c.isNull(7) ? "" : c.getString(7),
-                    c.isNull(8) ? "" : c.getInt(8) == 1 ? "対象" : "除外"
+                    c.isNull(8) ? "" : c.getInt(8) == 1 ? "対象" : "除外",
+                    c.isNull(9) ? "" : c.getString(9),
+                    c.getInt(3) < 0 ? "" : c.getString(10)
                 };
                 for (int i = 0; i < values.length; i++) {
                     String s = values[i];

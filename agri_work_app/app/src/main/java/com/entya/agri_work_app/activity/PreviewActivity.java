@@ -12,6 +12,7 @@ import androidx.appcompat.app.AlertDialog;
 import com.entya.agri_work_app.R;
 import com.entya.agri_work_app.blog.Account;
 import com.entya.agri_work_app.blog.SyncWorker;
+import com.entya.agri_work_app.data.Journal;
 import com.entya.agri_work_app.data.Journal.*;
 import com.entya.agri_work_app.ui.Photos;
 import com.entya.agri_work_app.ui.Screen;
@@ -98,6 +99,8 @@ public class PreviewActivity extends Screen {
         for (Work w : diary.completed()) {
             text(article, w.heading(), 21, INK, true);
             space(article, 10);
+            text(article, android.text.TextUtils.join("\n", w.times()), 17, INK, false);
+            space(article, 14);
             for (Block b : w.blocks) {
                 if (!b.visible || b.content.trim().isEmpty()) continue;
                 if (b.image) Photos.show(this, article, b.content, 220);
@@ -105,6 +108,7 @@ public class PreviewActivity extends Screen {
                 space(article, 14);
             }
         }
+        text(article, "総作業時間：" + Journal.duration(diary.minutes()), 17, INK, true);
         text(body, "作業中の記録と除外したブロックは含まれません。作業名は見出しに使います。", 14, MUTE, false);
         if (!configured) {
             button(

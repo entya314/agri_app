@@ -103,6 +103,39 @@ public final class Photos {
         }
     }
 
+    // Returns the same file when it is small enough, otherwise a smaller copy in the cache with the
+    // same name. The stored photo is not changed; the caller deletes the copy.
+    public static File fit(Context c, File source, int bytes) throws IOException {
+        if (source.length() <= bytes) return source;
+        File folder = new File(c.getCacheDir(), "upload");
+        if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException();
+        File result = new File(folder, source.getName());
+        Bitmap b = BitmapFactory.decodeFile(source.getPath());
+        if (b == null) throw new IOException("画像を読み込めません");
+        try {
+            while (true) {
+                for (int quality = 85; quality >= 55; quality -= 10) {
+                    try (FileOutputStream out = new FileOutputStream(result)) {
+                        if (!b.compress(Bitmap.CompressFormat.JPEG, quality, out))
+                            throw new IOException();
+                    }
+                    if (result.length() <= bytes) return result;
+                }
+                // Prefer fewer pixels to visible JPEG artifacts.
+                int width = b.getWidth() * 4 / 5, height = b.getHeight() * 4 / 5;
+                if (width < 1 || height < 1) throw new IOException();
+                Bitmap smaller = Bitmap.createScaledBitmap(b, width, height, true);
+                b.recycle();
+                b = smaller;
+            }
+        } catch (IOException e) {
+            result.delete();
+            throw e;
+        } finally {
+            b.recycle();
+        }
+    }
+
     public static void show(Screen screen, LinearLayout parent, String name, int height) {
         ImageView image = new Thumbnail(screen, name, height);
         image.setContentDescription("作業写真");

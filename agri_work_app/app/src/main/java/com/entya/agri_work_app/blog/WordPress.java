@@ -20,6 +20,8 @@ import java.nio.charset.StandardCharsets;
 import javax.net.ssl.HttpsURLConnection;
 
 public final class WordPress implements Publisher.Api {
+    // 1 MB by either definition.
+    static final int MAX_UPLOAD = 1_000_000;
     private final Account account;
     private final Context context;
 
@@ -44,7 +46,25 @@ public final class WordPress implements Publisher.Api {
 
     @Override
     public JSONObject upload(Block b) throws Exception {
-        return request("/media", null, Photos.file(context, b.content));
+        return upload(Photos.file(context, b.content));
+    }
+
+    JSONObject upload(File image) throws Exception {
+        File file = Photos.fit(context, image, MAX_UPLOAD);
+        try {
+            return request("/media", null, file);
+        } finally {
+            if (file != image) file.delete();
+        }
+    }
+
+    // The slug of an upload comes from its file name. The envelope wraps the list in an object.
+    boolean uploaded(File image) throws Exception {
+        String slug = image.getName().replaceFirst("\\.[^.]+$", "");
+        return request("/media?_envelope=1&_fields=id&slug=" + slug, null, null)
+                        .getJSONArray("body")
+                        .length()
+                > 0;
     }
 
     private JSONObject request(String path, JSONObject body, File file) throws Exception {
@@ -53,7 +73,8 @@ public final class WordPress implements Publisher.Api {
                         new URL(account.site + "/wp-json/wp/v2" + path).openConnection();
         conn.setInstanceFollowRedirects(false);
         conn.setConnectTimeout(15000);
-        conn.setReadTimeout(30000);
+        // WordPress creates thumbnails before it answers an upload.
+        conn.setReadTimeout(file != null ? 60000 : 30000);
         conn.setUseCaches(false);
         byte[] credentials =
                 (account.user + ":" + account.password).getBytes(StandardCharsets.UTF_8);

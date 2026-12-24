@@ -1,5 +1,7 @@
 package com.entya.agri_work_app.blog;
 
+import static com.entya.agri_work_app.data.Journal.duration;
+
 import com.entya.agri_work_app.data.DiaryDb;
 import com.entya.agri_work_app.data.Journal.*;
 
@@ -47,6 +49,7 @@ public final class Publisher {
             html.append("<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">")
                     .append(escape(w.heading()))
                     .append("</h2>\n<!-- /wp:heading -->\n\n");
+            paragraph(html, android.text.TextUtils.join("<br>", w.times()));
             for (Block b : w.blocks) {
                 if (!b.visible || b.content.trim().isEmpty()) continue;
                 if (b.image) {
@@ -59,13 +62,18 @@ public final class Publisher {
                             .append(b.media)
                             .append("\"/></figure>\n<!-- /wp:image -->\n\n");
                 } else {
-                    html.append("<!-- wp:paragraph -->\n<p>")
-                            .append(escape(b.content).replace("\r", "").replace("\n", "<br>"))
-                            .append("</p>\n<!-- /wp:paragraph -->\n\n");
+                    paragraph(html, escape(b.content).replace("\r", "").replace("\n", "<br>"));
                 }
             }
         }
+        paragraph(html, "<strong>総作業時間：" + duration(day.minutes()) + "</strong>");
         return html.toString().trim();
+    }
+
+    private static void paragraph(StringBuilder html, String content) {
+        html.append("<!-- wp:paragraph -->\n<p>")
+                .append(content)
+                .append("</p>\n<!-- /wp:paragraph -->\n\n");
     }
 
     // Compare raw editor fields as WordPress timestamps only have second precision.

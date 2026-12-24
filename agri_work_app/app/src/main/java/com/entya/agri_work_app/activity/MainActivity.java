@@ -16,10 +16,12 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.PickVisualMediaRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.FileProvider;
@@ -36,9 +38,13 @@ import com.entya.agri_work_app.ui.Screen;
 import java.io.File;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 public class MainActivity extends Screen {
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -51,6 +57,7 @@ public class MainActivity extends Screen {
     private TextView status;
     private LinearLayout buttons;
     private boolean typing;
+    private String shownToday;
     private final OnBackPressedCallback returnToDay =
             new OnBackPressedCallback(false) {
                 @Override
@@ -69,15 +76,18 @@ public class MainActivity extends Screen {
     private ImportTask task;
 
     public static class ImportTask extends ViewModel {
-        final MutableLiveData<String> photo = new MutableLiveData<>();
+        // Stored file names in order; an empty name is a photo that failed.
+        final MutableLiveData<List<String>> photos = new MutableLiveData<>();
         boolean running;
     }
 
-    private final ActivityResultLauncher<String> gallery =
+    private final ActivityResultLauncher<PickVisualMediaRequest> gallery =
             registerForActivityResult(
-                    new ActivityResultContracts.GetContent(),
-                    uri -> {
-                        if (uri != null && "content".equals(uri.getScheme())) importPhoto(uri);
+                    new ActivityResultContracts.PickMultipleVisualMedia(),
+                    uris -> {
+                        List<Uri> images = new ArrayList<>();
+                        for (Uri uri : uris) if ("content".equals(uri.getScheme())) images.add(uri);
+                        if (!images.isEmpty()) importPhotos(images);
                     });
     private final ActivityResultLauncher<Uri> camera =
             registerForActivityResult(
@@ -85,7 +95,7 @@ public class MainActivity extends Screen {
                     ok -> {
                         if (capture == null) return;
                         File file = new File(capture);
-                        if (ok) importPhoto(Uri.fromFile(file));
+                        if (ok) importPhotos(Collections.singletonList(Uri.fromFile(file)));
                         else file.delete();
                         capture = null;
                     });
@@ -93,7 +103,10 @@ public class MainActivity extends Screen {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        day = day == null ? today() : day;
+        if (day == null
+                || (state != null
+                        && state.getLong("id") == 0
+                        && day.equals(state.getString("today")))) day = today();
         getOnBackPressedDispatcher().addCallback(this, returnToDay);
         task = new ViewModelProvider(this).get(ImportTask.class);
         if (state != null) {
@@ -101,33 +114,40 @@ public class MainActivity extends Screen {
             capture = state.getString("capture");
         }
         load(day, state == null ? 0 : state.getLong("id"));
-        task.photo.observe(
+        task.photos.observe(
                 this,
-                name -> {
-                    if (name == null) return;
-                    task.photo.setValue(null);
+                names -> {
+                    if (names == null) return;
+                    task.photos.setValue(null);
                     task.running = false;
                     getWindow()
                             .clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
-                    if (name.isEmpty()) {
-                        note("画像を取り込めませんでした");
+                    int failed = Collections.frequency(names, "");
+                    if (failed > 0)
+                        note(
+                                names.size() == 1
+                                        ? "画像を取り込めませんでした"
+                                        : names.size() + "枚中" + failed + "枚の画像を取り込めませんでした");
+                    if (failed == names.size()) {
                         render(null);
                         return;
                     }
-                    Block photo = new Block();
-                    photo.image = true;
-                    photo.content = name;
                     int i = Math.min(work.blocks.size(), insertAt);
                     if (i > 0
                             && !work.blocks.get(i - 1).image
                             && work.blocks.get(i - 1).content.isEmpty()) i--;
-                    work.blocks.add(i, photo);
+                    for (String name : names) {
+                        if (name.isEmpty()) continue;
+                        Block photo = new Block();
+                        photo.image = true;
+                        photo.content = name;
+                        work.blocks.add(i++, photo);
+                    }
                     Block next = new Block();
-                    if (i + 1 < work.blocks.size()
-                            && !work.blocks.get(i + 1).image
-                            && work.blocks.get(i + 1).content.isEmpty())
-                        next = work.blocks.get(i + 1);
-                    else work.blocks.add(i + 1, next);
+                    if (i < work.blocks.size()
+                            && !work.blocks.get(i).image
+                            && work.blocks.get(i).content.isEmpty()) next = work.blocks.get(i);
+                    else work.blocks.add(i, next);
                     persist(0);
                     render(next);
                 });
@@ -144,6 +164,7 @@ public class MainActivity extends Screen {
     protected void onSaveInstanceState(Bundle state) {
         flush();
         state.putLong("id", work.id);
+        state.putString("today", shownToday);
         state.putString("capture", capture);
         state.putInt("index", insertAt);
         super.onSaveInstanceState(state);
@@ -159,6 +180,11 @@ public class MainActivity extends Screen {
     @Override
     protected void onResume() {
         super.onResume();
+        // Left open overnight: do not keep recording to yesterday under the "today" label.
+        if (day.equals(shownToday) && !day.equals(today()) && !task.running) {
+            if (work.id == 0) load(today(), 0);
+            else render(null);
+        }
         refresh.run();
     }
 
@@ -215,6 +241,7 @@ public class MainActivity extends Screen {
 
     private void render(Block focus) {
         int y = scroll.getScrollY();
+        shownToday = today();
         top.removeAllViews();
         body.removeAllViews();
         bottom.removeAllViews();
@@ -246,11 +273,9 @@ public class MainActivity extends Screen {
             symbol(dates, R.drawable.ic_next, "翌日", () -> shift(1));
             rule(top);
             LinearLayout summary = row(body);
-            int minutes = 0;
-            for (Work w : diary.completed()) minutes += w.end - w.start;
             stretch(text(summary, "完了  " + diary.completed().size() + "件", 14, MUTE, true));
             if (!day.equals(today())) button(summary, "今日に戻る", 0, 0, () -> load(today(), 0));
-            else text(summary, minutes / 60 + "時間 " + minutes % 60 + "分", 14, MUTE, true);
+            else text(summary, duration(diary.minutes()), 14, MUTE, true);
             space(body, 10);
             for (Work w : diary.completed()) {
                 LinearLayout c = card(body);
@@ -260,7 +285,15 @@ public class MainActivity extends Screen {
                 text(info, w.heading(), 17, INK, true);
                 int count = 0;
                 for (Block b : w.blocks) if (b.image) count++;
-                text(info, w.hours() + (count > 0 ? "    写真 " + count + "枚" : ""), 14, MUTE, false);
+                text(
+                        info,
+                        w.hours()
+                                + "    "
+                                + duration(w.minutes())
+                                + (count > 0 ? "    写真 " + count + "枚" : ""),
+                        14,
+                        MUTE,
+                        false);
                 icon(text(r, "", 15, MUTE, false), R.drawable.ic_next);
                 c.setOnClickListener(v -> load(day, w.id));
             }
@@ -280,6 +313,14 @@ public class MainActivity extends Screen {
                                 0,
                                 this::editDate));
         if (!work.done) symbol(header, R.drawable.ic_more, "作業メニュー", this::discard);
+        TextView rest =
+                button(
+                        editor,
+                        work.breaks.isEmpty() ? "休憩を登録" : "休憩  " + work.rests(),
+                        0,
+                        0,
+                        this::editDate);
+        rest.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
         EditText name =
                 input(
                         editor,
@@ -461,7 +502,12 @@ public class MainActivity extends Screen {
     private void pick(int index) {
         insertAt = index;
         try {
-            gallery.launch("image/*");
+            gallery.launch(
+                    new PickVisualMediaRequest.Builder()
+                            .setMediaType(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE)
+                            .setOrderedSelection(true)
+                            .build());
         } catch (android.content.ActivityNotFoundException e) {
             note("画像を選択できません");
         }
@@ -480,25 +526,31 @@ public class MainActivity extends Screen {
         }
     }
 
-    private void importPhoto(Uri uri) {
+    private void importPhotos(List<Uri> uris) {
         task.running = true;
         render(null);
         Context context = getApplicationContext();
         ImportTask active = task;
         Photos.IO.execute(
                 () -> {
-                    try {
-                        active.photo.postValue(Photos.store(context, uri, Account.size(context)));
-                    } catch (Exception e) {
-                        active.photo.postValue("");
-                    } finally {
-                        if ("file".equals(uri.getScheme())
-                                && uri.getPath() != null
-                                && uri.getPath()
-                                        .startsWith(
-                                                new File(context.getCacheDir(), "capture").getPath()
-                                                        + "/")) new File(uri.getPath()).delete();
+                    List<String> names = new ArrayList<>();
+                    for (Uri uri : uris) {
+                        try {
+                            names.add(Photos.store(context, uri, Account.size(context)));
+                        } catch (Exception e) {
+                            names.add("");
+                        } finally {
+                            if ("file".equals(uri.getScheme())
+                                    && uri.getPath() != null
+                                    && uri.getPath()
+                                            .startsWith(
+                                                    new File(context.getCacheDir(), "capture")
+                                                                    .getPath()
+                                                            + "/"))
+                                new File(uri.getPath()).delete();
+                        }
                     }
+                    active.photos.postValue(names);
                 });
     }
 
@@ -532,6 +584,8 @@ public class MainActivity extends Screen {
 
     private void editDate() {
         LinearLayout fields = column(null, 20);
+        ScrollView outer = new ScrollView(this);
+        outer.addView(fields);
         String[] date = {day};
         int[] minutes = {work.id == 0 ? now() : work.start, work.end};
         TextView picker = button(fields, day, R.drawable.ic_calendar, LIGHT, () -> {});
@@ -554,36 +608,41 @@ public class MainActivity extends Screen {
                             0,
                             () -> {});
             t.setOnClickListener(
-                    v -> {
-                        int start = minutes[i] < 0 ? now() : minutes[i];
-                        new TimePickerDialog(
-                                        this,
-                                        (view, h, m) -> {
-                                            minutes[i] = h * 60 + m;
-                                            t.setText(
-                                                    getString(
-                                                            R.string.time_label,
-                                                            prefix,
-                                                            time(minutes[i])));
-                                        },
-                                        start / 60,
-                                        start % 60,
-                                        true)
-                                .show();
-                    });
+                    v ->
+                            chooseTime(
+                                    minutes[i] < 0 ? now() : minutes[i],
+                                    m -> {
+                                        minutes[i] = m;
+                                        t.setText(
+                                                getString(R.string.time_label, prefix, time(m)));
+                                    }));
         }
+        List<Break> breaks = new ArrayList<>();
+        for (Break b : work.breaks) breaks.add(new Break(b.start, b.end));
+        LinearLayout rests = column(fields, 0);
+        showBreaks(rests, breaks);
+        button(
+                fields,
+                "休憩を追加",
+                R.drawable.ic_clock,
+                LIGHT,
+                () -> {
+                    breaks.add(suggestBreak(minutes[0], minutes[1], breaks));
+                    showBreaks(rests, breaks);
+                });
         AlertDialog dialog =
                 new AlertDialog.Builder(this)
                         .setTitle("作業日時")
-                        .setView(fields)
+                        .setView(outer)
                         .setNegativeButton("戻る", null)
                         .setPositiveButton("保存", null)
                         .show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(
                         v -> {
-                            if (minutes[1] >= 0 && minutes[1] < minutes[0]) {
-                                note("終了を開始以降にしてください");
+                            String error = timeError(minutes[0], minutes[1], breaks);
+                            if (error != null) {
+                                note(error);
                                 return;
                             }
                             boolean move = !date[0].equals(day);
@@ -596,11 +655,72 @@ public class MainActivity extends Screen {
                             flush();
                             work.start = minutes[0];
                             work.end = minutes[1];
+                            work.breaks.clear();
+                            work.breaks.addAll(breaks);
                             db.save(day, date[0], work, 0);
                             if (move && work.done) note("移動元のWordPress記事は自動変更されません。確認してください");
                             dialog.dismiss();
                             load(date[0], work.id);
                         });
+    }
+
+    private void chooseTime(int minute, IntConsumer action) {
+        new TimePickerDialog(
+                        this,
+                        (view, h, m) -> action.accept(h * 60 + m),
+                        minute / 60,
+                        minute % 60,
+                        true)
+                .show();
+    }
+
+    // Lunch if it fits, otherwise the hour before the end (or now while working).
+    private Break suggestBreak(int start, int end, List<Break> breaks) {
+        int limit = end >= 0 ? end : day.equals(today()) ? now() : 24 * 60 - 1;
+        Break lunch = new Break(12 * 60, 13 * 60);
+        List<Break> all = new ArrayList<>(breaks);
+        all.add(lunch);
+        if (timeError(start, limit, all) == null) return lunch;
+        int last = Math.max(start, limit);
+        return new Break(Math.max(start, last - 60), last);
+    }
+
+    private void showBreaks(LinearLayout list, List<Break> breaks) {
+        list.removeAllViews();
+        for (Break b : breaks) {
+            LinearLayout r = row(list);
+            text(r, "休憩", 14, MUTE, true);
+            TextView from = stretch(button(r, time(b.start), 0, 0, () -> {}));
+            from.setContentDescription("休憩の開始 " + time(b.start));
+            from.setOnClickListener(
+                    v ->
+                            chooseTime(
+                                    b.start,
+                                    m -> {
+                                        b.start = m;
+                                        showBreaks(list, breaks);
+                                    }));
+            text(r, "〜", 14, MUTE, false);
+            TextView to = stretch(button(r, time(b.end), 0, 0, () -> {}));
+            to.setContentDescription("休憩の終了 " + time(b.end));
+            to.setOnClickListener(
+                    v ->
+                            chooseTime(
+                                    b.end,
+                                    m -> {
+                                        b.end = m;
+                                        showBreaks(list, breaks);
+                                    }));
+            button(
+                    r,
+                    "削除",
+                    0,
+                    0,
+                    () -> {
+                        breaks.remove(b);
+                        showBreaks(list, breaks);
+                    });
+        }
     }
 
     private void finishWork() {
@@ -609,12 +729,20 @@ public class MainActivity extends Screen {
             note("作業名、文章、写真のいずれかを入れてください");
             return;
         }
-        if (work.end < 0) work.end = now();
-        if (work.end < work.start) {
-            work.end = -1;
-            note("終了時刻を指定してください");
-            editDate();
-            return;
+        if (work.end < 0) {
+            // The current time is only meaningful for work done today.
+            if (!day.equals(today()) || now() < work.start) {
+                note("終了時刻を指定してください");
+                editDate();
+                return;
+            }
+            String error = timeError(work.start, now(), work.breaks);
+            if (error != null) {
+                note(error);
+                editDate();
+                return;
+            }
+            work.end = now();
         }
         work.done = true;
         persist(0);

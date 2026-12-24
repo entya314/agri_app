@@ -1,5 +1,6 @@
 package com.entya.agri_work_app;
 
+import static com.entya.agri_work_app.data.Journal.timeError;
 import static com.entya.agri_work_app.data.Journal.today;
 
 import static org.junit.Assert.*;
@@ -281,5 +282,156 @@ public class JournalTest {
         android.graphics.Bitmap image = android.graphics.BitmapFactory.decodeFile(photo.getPath());
         assertEquals(320, image.getHeight());
         assertEquals(160, image.getWidth());
+    }
+
+    @Test
+    public void breaksReachArticleAndCsv() throws Exception {
+        Work w = create(480, "草刈り", true);
+        w.end = 1020;
+        w.breaks.add(new Break(900, 915));
+        w.breaks.add(new Break(720, 780));
+        w.blocks.add(block("メモ", false, true));
+        db.save(DAY, DAY, w, 0);
+        create(1030, "片付け", true);
+        create(1100, "未完了", false);
+        Work saved = db.read(DAY).works.get(0);
+        assertEquals("12:00〜13:00、15:00〜15:15", saved.rests());
+        assertEquals(465, saved.minutes());
+        String html = Publisher.content(db.read(DAY));
+        assertTrue(
+                html.contains(
+                        "<p>開始時刻：08:00<br>終了時刻：17:00<br>休憩時刻：12:00〜13:00、15:00〜15:15"
+                                + "<br>作業時間：7時間45分</p>"));
+        assertTrue(html.contains("休憩時刻：なし<br>作業時間：10分"));
+        assertTrue(html.contains("総作業時間：7時間55分"));
+        StringWriter out = new StringWriter();
+        db.csv(out);
+        assertTrue(out.toString().contains("\"12:00〜13:00、15:00〜15:15\",\"465\""));
+        saved.breaks.remove(0);
+        db.save(DAY, DAY, saved, 0);
+        assertEquals(1, db.read(DAY).works.get(0).breaks.size());
+    }
+
+    @Test
+    public void rejectsImpossibleBreaks() {
+        java.util.List<Break> rests = new java.util.ArrayList<>();
+        rests.add(new Break(720, 780));
+        assertNull(timeError(480, 1020, rests));
+        assertNull(timeError(480, -1, rests));
+        assertNull(timeError(720, 780, rests));
+        assertNotNull(timeError(730, 1020, rests));
+        assertNotNull(timeError(480, 770, rests));
+        assertNotNull(timeError(480, 470, new java.util.ArrayList<>()));
+        rests.add(new Break(770, 790));
+        assertNotNull(timeError(480, 1020, rests));
+        rests.set(1, new Break(800, 800));
+        assertNotNull(timeError(480, 1020, rests));
+    }
+
+    @Test
+    public void pastDayAsksForEndInsteadOfUsingNow() {
+        create(0, "昨日の作業", false);
+        try (var screen =
+                Robolectric.buildActivity(
+                                MainActivity.class,
+                                new android.content.Intent().putExtra("day", DAY))
+                        .setup()) {
+            find(screen.get().getWindow().getDecorView(), "作業完了").performClick();
+            assertTrue(db.read(DAY).completed().isEmpty());
+            assertEquals(-1, db.read(DAY).works.get(0).end);
+            assertNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog());
+        }
+    }
+
+    @Test
+    public void openOvernightMovesToTheNewDay() {
+        java.util.TimeZone original = java.util.TimeZone.getDefault();
+        // These zones are 26 hours apart, so switching always changes the date.
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("GMT-12:00"));
+        try (var screen = Robolectric.buildActivity(MainActivity.class).setup()) {
+            String before = today();
+            screen.pause();
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("GMT+14:00"));
+            assertNotEquals(before, today());
+            screen.resume();
+            ((EditText) find(screen.get().getWindow().getDecorView(), "作業名を入力")).setText("朝の作業");
+            assertEquals(0, db.read(before).works.size());
+            assertEquals(1, db.read(today()).works.size());
+        } finally {
+            java.util.TimeZone.setDefault(original);
+        }
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test
+    public void severalPhotosKeepOrderAndSkipBrokenOnes() throws Exception {
+        try (var screen = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = screen.get();
+            var resolver = org.robolectric.Shadows.shadowOf(activity.getContentResolver());
+            android.content.ClipData clip = null;
+            for (int i = 1; i <= 3; i++) {
+                android.net.Uri uri = android.net.Uri.parse("content://media/photo/" + i);
+                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                if (i != 2)
+                    android.graphics.Bitmap.createBitmap(
+                                    i * 100, 50, android.graphics.Bitmap.Config.ARGB_8888)
+                            .compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, bytes);
+                resolver.registerInputStream(
+                        uri, new java.io.ByteArrayInputStream(bytes.toByteArray()));
+                if (clip == null) clip = android.content.ClipData.newRawUri("", uri);
+                else clip.addItem(new android.content.ClipData.Item(uri));
+            }
+            find(activity.getWindow().getDecorView(), "画像").performClick();
+            var shadow = org.robolectric.Shadows.shadowOf(activity);
+            android.content.Intent result = new android.content.Intent();
+            result.setClipData(clip);
+            shadow.receiveResult(
+                    shadow.getNextStartedActivityForResult().intent,
+                    android.app.Activity.RESULT_OK,
+                    result);
+            com.entya.agri_work_app.ui.Photos.IO.submit(() -> {}).get();
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            java.util.List<Block> blocks = db.read(today()).works.get(0).blocks;
+            assertEquals(3, blocks.size());
+            int[] widths = {100, 300};
+            for (int i = 0; i < 2; i++) {
+                assertTrue(blocks.get(i).image);
+                assertEquals(
+                        widths[i],
+                        android.graphics.BitmapFactory.decodeFile(
+                                        com.entya.agri_work_app.ui.Photos.file(
+                                                        activity, blocks.get(i).content)
+                                                .getPath())
+                                .getWidth());
+            }
+            assertFalse(blocks.get(2).image);
+        }
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test
+    public void uploadCopyFitsOneMegabyte() throws Exception {
+        android.content.Context c = RuntimeEnvironment.getApplication();
+        // Noise is the worst case for JPEG, so this needs lower quality and fewer pixels.
+        int width = 2400, height = 1800;
+        int[] pixels = new int[width * height];
+        java.util.Random random = new java.util.Random(1);
+        for (int i = 0; i < pixels.length; i++) pixels[i] = 0xff000000 | random.nextInt(0x1000000);
+        java.io.File large = new java.io.File(c.getCacheDir(), "farm-large.jpg");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(large)) {
+            android.graphics.Bitmap.createBitmap(
+                            pixels, width, height, android.graphics.Bitmap.Config.ARGB_8888)
+                    .compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out);
+        }
+        long original = large.length();
+        assertTrue(original > 1_000_000);
+        java.io.File copy = com.entya.agri_work_app.ui.Photos.fit(c, large, 1_000_000);
+        assertNotEquals(large, copy);
+        assertEquals(large.getName(), copy.getName());
+        assertTrue(copy.length() > 0 && copy.length() <= 1_000_000);
+        assertEquals(original, large.length());
+        android.graphics.Bitmap image = android.graphics.BitmapFactory.decodeFile(copy.getPath());
+        assertEquals(4f / 3, (float) image.getWidth() / image.getHeight(), 0.01f);
+        assertSame(copy, com.entya.agri_work_app.ui.Photos.fit(c, copy, 1_000_000));
     }
 }
