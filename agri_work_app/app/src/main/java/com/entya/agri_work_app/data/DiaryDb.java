@@ -22,7 +22,7 @@ public final class DiaryDb extends SQLiteOpenHelper {
     }
 
     DiaryDb(Context context) {
-        super(context, "diary.db", null, 2);
+        super(context, "diary.db", null, 3);
     }
 
     @Override
@@ -36,7 +36,8 @@ public final class DiaryDb extends SQLiteOpenHelper {
                 "CREATE TABLE days(day TEXT PRIMARY KEY, title TEXT DEFAULT '', cover INTEGER"
                     + " DEFAULT 0, revision INTEGER DEFAULT 0, post INTEGER DEFAULT 0, site TEXT"
                     + " DEFAULT '', version TEXT DEFAULT '', published INTEGER DEFAULT 0, creating"
-                    + " INTEGER DEFAULT 0, link TEXT DEFAULT '', status TEXT DEFAULT '')");
+                    + " INTEGER DEFAULT 0, link TEXT DEFAULT '', status TEXT DEFAULT '', sent"
+                    + " TEXT DEFAULT '')");
         db.execSQL(
                 "CREATE TABLE works(id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL"
                     + " REFERENCES days(day), name TEXT, start INTEGER, end INTEGER, done"
@@ -63,6 +64,7 @@ public final class DiaryDb extends SQLiteOpenHelper {
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         if (oldVersion < 2) createBreaks(db);
+        if (oldVersion < 3) db.execSQL("ALTER TABLE days ADD COLUMN sent TEXT DEFAULT ''");
     }
 
     private void transaction(Runnable action) {
@@ -87,7 +89,7 @@ public final class DiaryDb extends SQLiteOpenHelper {
                     try (Cursor c =
                             query(
                                     "SELECT"
-                                        + " title,cover,revision,post,site,version,published,creating,link,status"
+                                        + " title,cover,revision,post,site,version,published,creating,link,status,sent"
                                         + " FROM days WHERE day=?",
                                     date)) {
                         if (!c.moveToFirst()) return;
@@ -101,6 +103,7 @@ public final class DiaryDb extends SQLiteOpenHelper {
                         day.creating = c.getInt(7) != 0;
                         day.link = c.getString(8);
                         day.status = c.getString(9);
+                        day.sent = c.getString(10);
                     }
                     try (Cursor c =
                             query(
@@ -254,8 +257,8 @@ public final class DiaryDb extends SQLiteOpenHelper {
     public void remote(Day d) {
         getWritableDatabase()
                 .execSQL(
-                        "UPDATE days SET post=?,site=?,version=?,published=?,creating=?,link=?"
-                            + " WHERE day=?",
+                        "UPDATE days SET post=?,site=?,version=?,published=?,creating=?,link=?,"
+                            + "sent=? WHERE day=?",
                         new Object[] {
                             d.post,
                             d.site,
@@ -263,6 +266,7 @@ public final class DiaryDb extends SQLiteOpenHelper {
                             d.published ? 1 : 0,
                             d.creating ? 1 : 0,
                             d.link,
+                            d.sent,
                             d.date
                         });
     }

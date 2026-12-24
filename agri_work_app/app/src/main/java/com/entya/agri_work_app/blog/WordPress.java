@@ -6,6 +6,7 @@ import android.util.Base64;
 import com.entya.agri_work_app.data.Journal.Block;
 import com.entya.agri_work_app.ui.Photos;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -15,6 +16,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -65,6 +67,24 @@ public final class WordPress implements Publisher.Api {
                         .getJSONArray("body")
                         .length()
                 > 0;
+    }
+
+    @Override
+    public long category(String name) throws Exception {
+        String query = "?_envelope=1&_fields=id,name&per_page=100&search=";
+        JSONArray found =
+                request("/categories" + query + URLEncoder.encode(name, "UTF-8"), null, null)
+                        .getJSONArray("body");
+        for (int i = 0; i < found.length(); i++) {
+            JSONObject category = found.getJSONObject(i);
+            if (name.equals(category.getString("name"))) return category.getLong("id");
+        }
+        try {
+            return request("/categories", new JSONObject().put("name", name), null).getLong("id");
+        } catch (Publisher.Stop rejected) {
+            // Authors may choose a category but not create one.
+            throw new Publisher.Stop("WordPressの管理画面でカテゴリー「" + name + "」を追加してください");
+        }
     }
 
     private JSONObject request(String path, JSONObject body, File file) throws Exception {

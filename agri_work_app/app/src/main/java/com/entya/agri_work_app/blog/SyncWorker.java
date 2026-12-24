@@ -25,10 +25,19 @@ public final class SyncWorker extends Worker {
     public static void automatic(Context c, String date) {
         Day d = DiaryDb.get(c).read(date);
         if (Account.configured(c) && Account.automatic(c) && !d.published)
-            enqueue(c, d, false, true);
+            enqueue(c, d, false, true, false);
     }
 
-    public static void enqueue(Context c, Day d, boolean publish, boolean auto) {
+    public static void send(Context c, Day d, boolean publish) {
+        enqueue(c, d, publish, false, false);
+    }
+
+    public static void overwrite(Context c, Day d) {
+        enqueue(c, d, false, false, true);
+    }
+
+    private static void enqueue(
+            Context c, Day d, boolean publish, boolean auto, boolean overwrite) {
         Data input =
                 new Data.Builder()
                         .putString("day", d.date)
@@ -36,15 +45,16 @@ public final class SyncWorker extends Worker {
                         .putString("site", Account.prefs(c).getString("site", ""))
                         .putBoolean("publish", publish)
                         .putBoolean("auto", auto)
+                        .putBoolean("overwrite", overwrite)
                         .build();
         OneTimeWorkRequest.Builder job =
                 new OneTimeWorkRequest.Builder(SyncWorker.class).setInputData(input);
-        if (!publish)
+        if (!publish && !overwrite)
             job.setConstraints(
                     new Constraints.Builder()
                             .setRequiredNetworkType(NetworkType.CONNECTED)
                             .build());
-        DiaryDb.get(c).status(d, publish ? "公開処理中" : "同期待ち");
+        DiaryDb.get(c).status(d, publish ? "公開処理中" : overwrite ? "上書き中" : "同期待ち");
         WorkManager.getInstance(c)
                 .enqueueUniqueWork(
                         "article-" + d.date, ExistingWorkPolicy.APPEND_OR_REPLACE, job.build());
@@ -59,22 +69,25 @@ public final class SyncWorker extends Worker {
         Day d = db.read(data.getString("day"));
         if (d.revision != data.getLong("revision", -1)) return Result.success();
         boolean publish = data.getBoolean("publish", false);
+        boolean overwrite = data.getBoolean("overwrite", false);
         if (!Account.configured(c) || (data.getBoolean("auto", false) && !Account.automatic(c))) {
             db.status(d, "未送信");
             return Result.success();
         }
-        if (d.published && !publish) return Result.success();
+        if (d.published && !publish && !overwrite) return Result.success();
         db.status(d, "同期中");
         try {
             Account account = Account.load(c);
             if (!account.site.equals(data.getString("site")))
                 throw new Publisher.Stop("接続先が変更されました");
-            new Publisher(db, new WordPress(c, account), account.site).send(d, publish);
+            Publisher publisher = new Publisher(db, new WordPress(c, account), account.site);
+            if (overwrite) publisher.overwrite(d);
+            else publisher.send(d, publish);
         } catch (Publisher.Stop e) {
             db.status(d, e.getMessage());
         } catch (IOException e) {
             if (d.creating) db.status(d, "作成結果を確認してください");
-            else if (!publish && getRunAttemptCount() < 4) {
+            else if (!publish && !overwrite && getRunAttemptCount() < 4) {
                 db.status(d, "通信待ち");
                 return Result.retry();
             } else db.status(d, "通信失敗。記事を確認してください");

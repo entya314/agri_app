@@ -11,6 +11,7 @@ import androidx.appcompat.app.AlertDialog;
 
 import com.entya.agri_work_app.R;
 import com.entya.agri_work_app.blog.Account;
+import com.entya.agri_work_app.blog.Publisher;
 import com.entya.agri_work_app.blog.SyncWorker;
 import com.entya.agri_work_app.data.Journal;
 import com.entya.agri_work_app.data.Journal.*;
@@ -22,7 +23,7 @@ import java.util.List;
 public class PreviewActivity extends Screen {
     private final Handler timer = new Handler(Looper.getMainLooper());
     private Day diary;
-    private TextView status;
+    private TextView status, overwrite;
     private boolean configured;
     private final Runnable refresh =
             new Runnable() {
@@ -34,7 +35,7 @@ public class PreviewActivity extends Screen {
                             || latest.creating != diary.creating
                             || latest.post != diary.post
                             || (latest.creating && !latest.status.equals(diary.status))) render();
-                    if (status != null) status.setText(latest.status);
+                    if (status != null) showStatus(latest.status);
                     timer.postDelayed(this, 1800);
                 }
             };
@@ -63,6 +64,7 @@ public class PreviewActivity extends Screen {
         configured = Account.configured(this);
         body.removeAllViews();
         bottom.removeAllViews();
+        overwrite = null;
         pad(bottom, 14, 8);
         status = text(bottom, diary.status, 14, MUTE, false);
         status.setGravity(android.view.Gravity.CENTER);
@@ -120,6 +122,9 @@ public class PreviewActivity extends Screen {
         } else if (diary.creating && !diary.status.equals("同期中")) {
             button(bottom, "作成結果を確認", 0, LIGHT, this::uncertain);
         } else {
+            overwrite = button(bottom, "WordPress側を上書き", 0, LIGHT, this::confirmOverwrite);
+            ((LinearLayout.LayoutParams) overwrite.getLayoutParams()).bottomMargin = dp(8);
+            showStatus(diary.status);
             LinearLayout actions = row(bottom);
             if (!diary.published) {
                 stretch(button(actions, "下書き保存", 0, LIGHT, () -> send(false)));
@@ -147,6 +152,37 @@ public class PreviewActivity extends Screen {
         }
     }
 
+    // Toggled in place, because a full render would interrupt typing in the title.
+    private void showStatus(String message) {
+        status.setText(message);
+        if (overwrite != null)
+            overwrite.setVisibility(
+                    Publisher.CONFLICT.equals(message)
+                            ? android.view.View.VISIBLE
+                            : android.view.View.GONE);
+    }
+
+    private void confirmOverwrite() {
+        new AlertDialog.Builder(this)
+                .setTitle("WordPress側を上書きしますか？")
+                .setMessage(
+                        "WordPress側で編集したタイトル・本文・アイキャッチは消え、このアプリの内容に置き換わります。"
+                                + "公開中の記事は公開のまま、下書きは下書きのまま更新します。")
+                .setNegativeButton("戻る", null)
+                .setPositiveButton(
+                        "上書きする",
+                        (dialog, i) -> {
+                            Day d = db.read(day);
+                            if (!Publisher.CONFLICT.equals(d.status)) {
+                                note("状態が変わりました。内容を確認してください");
+                                return;
+                            }
+                            SyncWorker.overwrite(this, d);
+                            showStatus("送信待ち");
+                        })
+                .show();
+    }
+
     private void send(boolean publish) {
         Day d = db.read(day);
         if (d.post != diary.post || d.published != diary.published || d.creating) {
@@ -154,8 +190,8 @@ public class PreviewActivity extends Screen {
             note("投稿状態が変わりました。内容を確認してください");
             return;
         }
-        SyncWorker.enqueue(this, d, publish, false);
-        status.setText("送信待ち");
+        SyncWorker.send(this, d, publish);
+        showStatus("送信待ち");
     }
 
     private void uncertain() {

@@ -89,6 +89,7 @@ public class JournalTest {
         JSONObject remote;
         int creates, updates, uploads;
         boolean timeout;
+        JSONObject body;
 
         @Override
         public JSONObject read(long id) {
@@ -97,7 +98,14 @@ public class JournalTest {
         }
 
         @Override
+        public long category(String name) {
+            assertEquals("作業日誌", name);
+            return 8;
+        }
+
+        @Override
         public JSONObject post(long id, JSONObject body) throws Exception {
+            this.body = body;
             if (id == 0) creates++;
             else {
                 assertEquals(43, id);
@@ -109,7 +117,7 @@ public class JournalTest {
                             .put("status", body.getString("status"))
                             .put("title", new JSONObject().put("raw", body.getString("title")))
                             .put("content", new JSONObject().put("raw", body.getString("content")))
-                            .put("modified_gmt", "2026-06-15T00:00:00")
+                            .put("modified_gmt", "2026-06-15T00:00:0" + updates)
                             .put("featured_media", body.getLong("featured_media"));
             if (timeout) throw new IOException();
             return remote;
@@ -168,6 +176,97 @@ public class JournalTest {
         assertEquals(0, api.updates);
         assertThrows(
                 IllegalArgumentException.class, () -> new Account("http://example.test", "u", "p"));
+    }
+
+    @Test
+    public void overwriteReplacesExternalEditAndKeepsItPublic() throws Exception {
+        create(20, "作業", true);
+        Fake api = new Fake();
+        Publisher publisher = new Publisher(db, api, SITE);
+        publisher.send(db.read(DAY), false);
+        api.remote.getJSONObject("title").put("raw", "edited");
+        publisher.overwrite(db.read(DAY));
+        assertEquals("draft", api.remote.getString("status"));
+        assertEquals(
+                db.read(DAY).headline(), api.remote.getJSONObject("title").getString("raw"));
+        // Published and edited in WordPress while the app still knows a draft.
+        api.remote.put("status", "publish").getJSONObject("content").put("raw", "edited");
+        Publisher.Stop stop =
+                assertThrows(Publisher.Stop.class, () -> publisher.send(db.read(DAY), false));
+        assertEquals(Publisher.CONFLICT, stop.getMessage());
+        publisher.overwrite(db.read(DAY));
+        assertEquals("publish", api.remote.getString("status"));
+        assertNotEquals("edited", api.remote.getJSONObject("content").getString("raw"));
+        assertTrue(db.read(DAY).published);
+        publisher.send(db.read(DAY), true);
+        api.remote.put("status", "trash");
+        assertThrows(Publisher.Stop.class, () -> publisher.overwrite(db.read(DAY)));
+        assertEquals("trash", api.remote.getString("status"));
+        assertEquals(1, api.creates);
+        assertEquals(3, api.updates);
+    }
+
+    @Test
+    public void lostUpdateResponseIsNotAnExternalEdit() throws Exception {
+        create(20, "作業", true);
+        Fake api = new Fake();
+        Publisher publisher = new Publisher(db, api, SITE);
+        publisher.send(db.read(DAY), false);
+        create(100, "追肥", true);
+        api.timeout = true;
+        assertThrows(IOException.class, () -> publisher.send(db.read(DAY), false));
+        create(200, "収穫", true);
+        api.timeout = false;
+        publisher.send(db.read(DAY), false);
+        assertTrue(api.remote.toString().contains("収穫"));
+        api.timeout = true;
+        assertThrows(IOException.class, () -> publisher.send(db.read(DAY), true));
+        api.timeout = false;
+        // The article is public now, so a draft save must not hide it again.
+        assertThrows(Publisher.Stop.class, () -> publisher.send(db.read(DAY), false));
+        assertEquals("publish", api.remote.getString("status"));
+        assertTrue(db.read(DAY).published);
+        api.timeout = true;
+        assertThrows(IOException.class, () -> publisher.send(db.read(DAY), true));
+        api.timeout = false;
+        api.remote.getJSONObject("title").put("raw", "edited");
+        assertThrows(Publisher.Stop.class, () -> publisher.send(db.read(DAY), true));
+    }
+
+    @Test
+    public void onlyNewArticlesGetTheCategory() throws Exception {
+        create(20, "作業", true);
+        Fake api = new Fake();
+        Publisher publisher = new Publisher(db, api, SITE);
+        publisher.send(db.read(DAY), false);
+        assertEquals("[8]", api.body.getJSONArray("categories").toString());
+        publisher.send(db.read(DAY), true);
+        assertFalse(api.body.has("categories"));
+    }
+
+    @Test
+    public void overwriteButtonAppearsOnlyAfterAConflict() {
+        android.content.Context c = RuntimeEnvironment.getApplication();
+        create(20, "作業", true);
+        Account.prefs(c).edit().putString("site", SITE).putString("token", "x").commit();
+        try (var screen =
+                Robolectric.buildActivity(
+                                PreviewActivity.class,
+                                new android.content.Intent().putExtra("day", DAY))
+                        .setup()) {
+            View button = find(screen.get().getWindow().getDecorView(), "WordPress側を上書き");
+            assertEquals(View.GONE, button.getVisibility());
+            db.status(db.read(DAY), Publisher.CONFLICT);
+            screen.pause().resume();
+            assertEquals(View.VISIBLE, button.getVisibility());
+            button.performClick();
+            assertNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog());
+            db.article(DAY, "新しい題", 0);
+            screen.pause().resume();
+            assertEquals(View.GONE, button.getVisibility());
+        } finally {
+            Account.prefs(c).edit().clear().commit();
+        }
     }
 
     @Test

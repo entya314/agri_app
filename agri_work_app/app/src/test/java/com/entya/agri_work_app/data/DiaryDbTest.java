@@ -21,6 +21,7 @@ public class DiaryDbTest {
         try (DiaryDb current = new DiaryDb(c)) {
             SQLiteDatabase db = current.getWritableDatabase();
             db.execSQL("DROP TABLE breaks");
+            db.execSQL("ALTER TABLE days DROP COLUMN sent");
             db.execSQL("INSERT INTO days(day) VALUES('2026-06-15')");
             db.execSQL(
                     "INSERT INTO works(day,name,start,end,done) VALUES('2026-06-15','収穫',480,600,1)");
@@ -29,6 +30,7 @@ public class DiaryDbTest {
         try (DiaryDb upgraded = new DiaryDb(c)) {
             Journal.Work w = upgraded.read("2026-06-15").works.get(0);
             assertEquals("収穫", w.name);
+            assertEquals("", upgraded.read("2026-06-15").sent);
             assertEquals(120, w.minutes());
             w.breaks.add(new Journal.Break(500, 510));
             upgraded.save("2026-06-15", "2026-06-15", w, 0);

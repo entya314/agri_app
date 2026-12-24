@@ -5,6 +5,7 @@ import static com.entya.agri_work_app.data.Journal.duration;
 import com.entya.agri_work_app.data.DiaryDb;
 import com.entya.agri_work_app.data.Journal.*;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
@@ -17,7 +18,12 @@ public final class Publisher {
         JSONObject post(long id, JSONObject body) throws Exception;
 
         JSONObject upload(Block image) throws Exception;
+
+        long category(String name) throws Exception;
     }
+
+    public static final String CONFLICT = "WordPress側に変更があります。上書きを停止しました";
+    public static final String CATEGORY = "作業日誌";
 
     public static class Stop extends Exception {
         public Stop(String reason) {
@@ -78,33 +84,60 @@ public final class Publisher {
 
     // Compare raw editor fields as WordPress timestamps only have second precision.
     private static String version(JSONObject post) throws Exception {
-        String data =
-                post.getString("modified_gmt")
-                        + "\n"
-                        + post.getJSONObject("title").getString("raw")
-                        + "\n"
-                        + post.getJSONObject("content").getString("raw")
-                        + "\n"
-                        + post.optLong("featured_media");
-        byte[] hash =
-                MessageDigest.getInstance("SHA-256").digest(data.getBytes(StandardCharsets.UTF_8));
-        return android.util.Base64.encodeToString(hash, android.util.Base64.NO_WRAP);
+        return hash(
+                post.getString("modified_gmt"),
+                post.getJSONObject("title").getString("raw"),
+                post.getJSONObject("content").getString("raw"),
+                post.optLong("featured_media"));
     }
 
-    private void checkRemote(Day d) throws Exception {
+    private static String hash(Object... fields) throws Exception {
+        byte[] data =
+                android.text.TextUtils.join("\n", fields).getBytes(StandardCharsets.UTF_8);
+        return android.util.Base64.encodeToString(
+                MessageDigest.getInstance("SHA-256").digest(data), android.util.Base64.NO_WRAP);
+    }
+
+    private void checkRemote(Day d, boolean overwrite) throws Exception {
         if (d.post == 0) return;
         JSONObject remote = api.read(d.post);
-        if (!(d.published ? "publish" : "draft").equals(remote.getString("status"))
-                || !d.version.equals(version(remote)))
-            throw new Stop("WordPress側に変更があります。上書きを停止しました");
+        String status = remote.getString("status");
+        boolean live = "publish".equals(status);
+        if (!live && !"draft".equals(status))
+            throw new Stop("WordPress側で下書き・公開以外の状態です。管理画面で戻してください");
+        String version = version(remote);
+        if (d.published == live && d.version.equals(version)) return;
+        // Our own last update may have arrived even though its response was lost.
+        boolean ours =
+                d.sent.equals(
+                        hash(
+                                status,
+                                remote.getJSONObject("title").getString("raw"),
+                                remote.getJSONObject("content").getString("raw"),
+                                remote.optLong("featured_media")));
+        if (!ours && !overwrite) throw new Stop(CONFLICT);
+        d.published = live;
+        d.version = version;
+        d.link = remote.optString("link", d.link);
+        db.remote(d);
     }
 
     public void send(Day d, boolean publish) throws Exception {
+        send(d, publish, false);
+    }
+
+    // Replaces edits made in WordPress, but never changes whether the article is public.
+    public void overwrite(Day d) throws Exception {
+        send(d, false, true);
+    }
+
+    private void send(Day d, boolean publish, boolean overwrite) throws Exception {
         if (d.completed().isEmpty()) throw new Stop("完了した作業がありません");
-        if (d.published && !publish) throw new Stop("公開済みです。更新には確認が必要です");
         if (!d.site.isEmpty() && !site.equals(d.site)) throw new Stop("連携先が以前と異なります");
         if (d.creating) throw new Stop("作成結果が不明です。WordPressを確認してください");
-        checkRemote(d);
+        checkRemote(d, overwrite);
+        if (overwrite) publish = d.published;
+        long category = d.post == 0 ? api.category(CATEGORY) : 0;
         boolean uploaded = false;
         for (Block b : d.photos()) {
             if (b.media != 0 && site.equals(b.site)) continue;
@@ -123,14 +156,23 @@ public final class Publisher {
                         .put("content", content(d))
                         .put("featured_media", cover == null ? 0 : cover.media)
                         .put("status", publish ? "publish" : "draft");
-        if (uploaded) checkRemote(d);
+        if (uploaded) checkRemote(d, false);
+        if (d.published && !publish) throw new Stop("公開済みです。更新には確認が必要です");
         if (db.read(d.date).revision != d.revision) throw new Stop("変更あり");
         if (d.post == 0) {
             // Never blindly repeat a create after a lost response.
             d.creating = true;
             d.site = site;
-            db.remote(d);
+            // Only a new article gets the category, so later changes in WordPress are kept.
+            body.put("categories", new JSONArray().put(category));
         }
+        d.sent =
+                hash(
+                        body.getString("status"),
+                        body.getString("title"),
+                        body.getString("content"),
+                        body.getLong("featured_media"));
+        db.remote(d);
         JSONObject response;
         try {
             response = api.post(d.post, body);

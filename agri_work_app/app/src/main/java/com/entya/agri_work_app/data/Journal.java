@@ -53,7 +53,7 @@ public final class Journal {
     public static final class Day {
         public final String date;
         public final List<Work> works = new ArrayList<>();
-        public String title = "", status = "", site = "", version = "", link = "";
+        public String title = "", status = "", site = "", version = "", sent = "", link = "";
         public long revision, post, cover; // 0 = first available image, -1 = none
         public boolean published, creating;
 
