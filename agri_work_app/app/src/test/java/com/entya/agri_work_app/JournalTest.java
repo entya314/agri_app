@@ -88,12 +88,18 @@ public class JournalTest {
     static class Fake implements Publisher.Api {
         JSONObject remote;
         int creates, updates, uploads;
-        boolean timeout;
+        boolean timeout, mediaDeleted;
         JSONObject body;
 
         @Override
-        public JSONObject read(long id) {
+        public boolean hasMedia(long id) {
+            return !mediaDeleted;
+        }
+
+        @Override
+        public JSONObject read(long id) throws Exception {
             assertEquals(43, id);
+            if (remote == null) throw new Publisher.Gone();
             return remote;
         }
 
@@ -233,6 +239,47 @@ public class JournalTest {
         assertThrows(Publisher.Stop.class, () -> publisher.send(db.read(DAY), true));
     }
 
+    private String stopReason(org.junit.function.ThrowingRunnable action) {
+        return assertThrows(Publisher.Stop.class, action).getMessage();
+    }
+
+    @Test
+    public void trashedOrDeletedArticleCanBeRecreated() throws Exception {
+        Work w = create(20, "作業", true);
+        w.blocks.add(block("photo.jpg", true, true));
+        db.save(DAY, DAY, w, 0);
+        Fake api = new Fake();
+        Publisher publisher = new Publisher(db, api, SITE);
+        publisher.send(db.read(DAY), true);
+
+        api.remote.put("status", "private");
+        assertTrue(stopReason(() -> publisher.send(db.read(DAY), true)).contains("非公開"));
+        assertThrows(Publisher.Stop.class, () -> publisher.recreate(db.read(DAY)));
+        api.remote.put("status", "trash");
+        assertEquals(Publisher.TRASHED, stopReason(() -> publisher.send(db.read(DAY), true)));
+        assertThrows(
+                Publisher.Stop.class,
+                () -> new Publisher(db, api, SITE + "/other").recreate(db.read(DAY)));
+        assertEquals(43, db.read(DAY).post);
+        assertEquals(1, api.creates);
+
+        publisher.recreate(db.read(DAY));
+        assertEquals(2, api.creates);
+        assertEquals(1, api.uploads);
+        assertEquals("draft", api.remote.getString("status"));
+        assertTrue(api.body.has("categories"));
+        assertFalse(db.read(DAY).published);
+        publisher.send(db.read(DAY), false);
+
+        api.remote = null;
+        api.mediaDeleted = true;
+        assertEquals(Publisher.DELETED, stopReason(() -> publisher.send(db.read(DAY), false)));
+        publisher.recreate(db.read(DAY));
+        assertEquals(3, api.creates);
+        assertEquals(2, api.uploads);
+        assertEquals(43, db.read(DAY).post);
+    }
+
     @Test
     public void onlyNewArticlesGetTheCategory() throws Exception {
         create(20, "作業", true);
@@ -245,7 +292,7 @@ public class JournalTest {
     }
 
     @Test
-    public void overwriteButtonAppearsOnlyAfterAConflict() {
+    public void repairButtonsAppearOnlyWhenNeeded() {
         android.content.Context c = RuntimeEnvironment.getApplication();
         create(20, "作業", true);
         Account.prefs(c).edit().putString("site", SITE).putString("token", "x").commit();
@@ -261,9 +308,18 @@ public class JournalTest {
             assertEquals(View.VISIBLE, button.getVisibility());
             button.performClick();
             assertNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog());
+            View recreate = find(screen.get().getWindow().getDecorView(), "新しい記事として作り直す");
+            assertEquals(View.GONE, recreate.getVisibility());
+            for (String gone : new String[] {Publisher.TRASHED, Publisher.DELETED}) {
+                db.status(db.read(DAY), gone);
+                screen.pause().resume();
+                assertEquals(View.VISIBLE, recreate.getVisibility());
+                assertEquals(View.GONE, button.getVisibility());
+            }
             db.article(DAY, "新しい題", 0);
             screen.pause().resume();
             assertEquals(View.GONE, button.getVisibility());
+            assertEquals(View.GONE, recreate.getVisibility());
         } finally {
             Account.prefs(c).edit().clear().commit();
         }

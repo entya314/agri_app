@@ -19,15 +19,26 @@ public final class Publisher {
 
         JSONObject upload(Block image) throws Exception;
 
+        boolean hasMedia(long id) throws Exception;
+
         long category(String name) throws Exception;
     }
 
     public static final String CONFLICT = "WordPress側に変更があります。上書きを停止しました";
+    public static final String TRASHED = "WordPress側で記事がゴミ箱に入っています";
+    public static final String DELETED = "WordPress側で記事が削除されています";
     public static final String CATEGORY = "作業日誌";
 
     public static class Stop extends Exception {
         public Stop(String reason) {
             super(reason);
+        }
+    }
+
+    // WordPress no longer has the requested article or image.
+    public static final class Gone extends Stop {
+        public Gone() {
+            super(DELETED);
         }
     }
 
@@ -98,13 +109,27 @@ public final class Publisher {
                 MessageDigest.getInstance("SHA-256").digest(data), android.util.Base64.NO_WRAP);
     }
 
+    private static String label(String status) {
+        switch (status) {
+            case "private":
+                return "非公開";
+            case "pending":
+                return "レビュー待ち";
+            case "future":
+                return "予約投稿";
+            default:
+                return status;
+        }
+    }
+
     private void checkRemote(Day d, boolean overwrite) throws Exception {
         if (d.post == 0) return;
         JSONObject remote = api.read(d.post);
         String status = remote.getString("status");
         boolean live = "publish".equals(status);
+        if ("trash".equals(status)) throw new Stop(TRASHED);
         if (!live && !"draft".equals(status))
-            throw new Stop("WordPress側で下書き・公開以外の状態です。管理画面で戻してください");
+            throw new Stop("WordPress側で「" + label(status) + "」になっています。管理画面で下書きか公開に戻してください");
         String version = version(remote);
         if (d.published == live && d.version.equals(version)) return;
         // Our own last update may have arrived even though its response was lost.
@@ -131,16 +156,40 @@ public final class Publisher {
         send(d, false, true);
     }
 
+    // Starts a new draft, but only while the old article is still in the trash or deleted.
+    public void recreate(Day d) throws Exception {
+        checkSite(d);
+        if (d.post != 0) {
+            try {
+                if (!"trash".equals(api.read(d.post).getString("status")))
+                    throw new Stop("WordPress側に記事が戻っています。もう一度保存してください");
+            } catch (Gone expected) {
+                // Nothing is left to replace.
+            }
+            d.post = 0;
+            d.published = false;
+            d.version = d.sent = d.link = "";
+            db.remote(d);
+        }
+        send(d, false);
+    }
+
+    private void checkSite(Day d) throws Stop {
+        if (!d.site.isEmpty() && !site.equals(d.site)) throw new Stop("連携先が以前と異なります");
+    }
+
     private void send(Day d, boolean publish, boolean overwrite) throws Exception {
         if (d.completed().isEmpty()) throw new Stop("完了した作業がありません");
-        if (!d.site.isEmpty() && !site.equals(d.site)) throw new Stop("連携先が以前と異なります");
+        checkSite(d);
         if (d.creating) throw new Stop("作成結果が不明です。WordPressを確認してください");
         checkRemote(d, overwrite);
         if (overwrite) publish = d.published;
         long category = d.post == 0 ? api.category(CATEGORY) : 0;
         boolean uploaded = false;
         for (Block b : d.photos()) {
-            if (b.media != 0 && site.equals(b.site)) continue;
+            // Images may have been deleted together with the article that is being recreated.
+            if (b.media != 0 && site.equals(b.site) && (d.post != 0 || api.hasMedia(b.media)))
+                continue;
             if (db.read(d.date).revision != d.revision) throw new Stop("変更あり");
             JSONObject result = api.upload(b);
             b.url = result.getString("source_url");

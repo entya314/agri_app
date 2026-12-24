@@ -12,8 +12,8 @@ android {
         applicationId = "com.entya.agri_work_app"
         minSdk = 25
         targetSdk = 37
-        versionCode = 4
-        versionName = "2.2"
+        versionCode = 5
+        versionName = "2.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -1,8 +1,10 @@
 package com.entya.agri_work_app.activity;
 
+import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -19,11 +21,12 @@ import com.entya.agri_work_app.ui.Photos;
 import com.entya.agri_work_app.ui.Screen;
 
 import java.util.List;
+import java.util.function.BiConsumer;
 
 public class PreviewActivity extends Screen {
     private final Handler timer = new Handler(Looper.getMainLooper());
     private Day diary;
-    private TextView status, overwrite;
+    private TextView status, overwrite, recreate;
     private boolean configured;
     private final Runnable refresh =
             new Runnable() {
@@ -64,7 +67,7 @@ public class PreviewActivity extends Screen {
         configured = Account.configured(this);
         body.removeAllViews();
         bottom.removeAllViews();
-        overwrite = null;
+        overwrite = recreate = null;
         pad(bottom, 14, 8);
         status = text(bottom, diary.status, 14, MUTE, false);
         status.setGravity(android.view.Gravity.CENTER);
@@ -122,8 +125,20 @@ public class PreviewActivity extends Screen {
         } else if (diary.creating && !diary.status.equals("同期中")) {
             button(bottom, "作成結果を確認", 0, LIGHT, this::uncertain);
         } else {
-            overwrite = button(bottom, "WordPress側を上書き", 0, LIGHT, this::confirmOverwrite);
-            ((LinearLayout.LayoutParams) overwrite.getLayoutParams()).bottomMargin = dp(8);
+            overwrite =
+                    repair(
+                            "WordPress側を上書き",
+                            "WordPress側で編集したタイトル・本文・アイキャッチは消え、このアプリの内容に置き換わります。"
+                                    + "公開中の記事は公開のまま、下書きは下書きのまま更新します。",
+                            "上書きする",
+                            SyncWorker::overwrite);
+            recreate =
+                    repair(
+                            "新しい記事として作り直す",
+                            "このアプリの内容で新しい下書きを作ります。URLは変わり、公開するには「公開する」を押します。\n\n"
+                                    + "ゴミ箱の記事はそのまま残ります。あとで復元しても、アプリからは更新できません。",
+                            "作り直す",
+                            SyncWorker::recreate);
             showStatus(diary.status);
             LinearLayout actions = row(bottom);
             if (!diary.published) {
@@ -155,29 +170,38 @@ public class PreviewActivity extends Screen {
     // Toggled in place, because a full render would interrupt typing in the title.
     private void showStatus(String message) {
         status.setText(message);
-        if (overwrite != null)
-            overwrite.setVisibility(
-                    Publisher.CONFLICT.equals(message)
-                            ? android.view.View.VISIBLE
-                            : android.view.View.GONE);
+        if (overwrite == null) return;
+        show(overwrite, Publisher.CONFLICT.equals(message));
+        show(recreate, Publisher.TRASHED.equals(message) || Publisher.DELETED.equals(message));
     }
 
-    private void confirmOverwrite() {
+    private static void show(View v, boolean visible) {
+        v.setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
+
+    private TextView repair(
+            String label, String message, String action, BiConsumer<Context, Day> job) {
+        TextView b = button(bottom, label, 0, LIGHT, () -> confirm(label, message, action, job));
+        ((LinearLayout.LayoutParams) b.getLayoutParams()).bottomMargin = dp(8);
+        return b;
+    }
+
+    private void confirm(
+            String title, String message, String action, BiConsumer<Context, Day> job) {
+        String expected = db.status(day);
         new AlertDialog.Builder(this)
-                .setTitle("WordPress側を上書きしますか？")
-                .setMessage(
-                        "WordPress側で編集したタイトル・本文・アイキャッチは消え、このアプリの内容に置き換わります。"
-                                + "公開中の記事は公開のまま、下書きは下書きのまま更新します。")
+                .setTitle(title)
+                .setMessage(message)
                 .setNegativeButton("戻る", null)
                 .setPositiveButton(
-                        "上書きする",
+                        action,
                         (dialog, i) -> {
                             Day d = db.read(day);
-                            if (!Publisher.CONFLICT.equals(d.status)) {
+                            if (!d.status.equals(expected)) {
                                 note("状態が変わりました。内容を確認してください");
                                 return;
                             }
-                            SyncWorker.overwrite(this, d);
+                            job.accept(this, d);
                             showStatus("送信待ち");
                         })
                 .show();

@@ -7,6 +7,7 @@ import com.entya.agri_work_app.data.Journal.Block;
 import com.entya.agri_work_app.ui.Photos;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -70,6 +71,16 @@ public final class WordPress implements Publisher.Api {
     }
 
     @Override
+    public boolean hasMedia(long id) throws Exception {
+        try {
+            request("/media/" + id + "?_fields=id", null, null);
+            return true;
+        } catch (Publisher.Gone deleted) {
+            return false;
+        }
+    }
+
+    @Override
     public long category(String name) throws Exception {
         String query = "?_envelope=1&_fields=id,name&per_page=100&search=";
         JSONArray found =
@@ -127,6 +138,7 @@ public final class WordPress implements Publisher.Api {
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {
                 if (code == 429 || code >= 500) throw new IOException();
+                if (code == 404 && invalidId(conn)) throw new Publisher.Gone();
                 throw new Publisher.Stop("WordPress エラー " + code + "。URLと権限を確認してください");
             }
             try (InputStream in = conn.getInputStream();
@@ -136,6 +148,19 @@ public final class WordPress implements Publisher.Api {
             }
         } finally {
             conn.disconnect();
+        }
+    }
+
+    // A wrong site URL also answers 404, but without this error code.
+    private static boolean invalidId(HttpsURLConnection conn) throws IOException {
+        try (InputStream in = conn.getErrorStream();
+                ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            if (in == null) return false;
+            transfer(in, out);
+            return "rest_post_invalid_id"
+                    .equals(new JSONObject(out.toString("UTF-8")).optString("code"));
+        } catch (JSONException e) {
+            return false;
         }
     }
 
