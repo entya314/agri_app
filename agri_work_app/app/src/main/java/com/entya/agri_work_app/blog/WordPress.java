@@ -19,6 +19,7 @@ import java.io.OutputStream;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -122,14 +123,25 @@ public final class WordPress implements Publisher.Api {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 if (file != null) {
-                    conn.setRequestProperty("Content-Type", "image/jpeg");
+                    // Server firewalls often refuse a bare image body, so send a normal form.
+                    String boundary = "farm-" + UUID.randomUUID();
+                    byte[] head =
+                            ("--"
+                                            + boundary
+                                            + "\r\nContent-Disposition: form-data; name=\"file\";"
+                                            + " filename=\""
+                                            + file.getName()
+                                            + "\"\r\nContent-Type: image/jpeg\r\n\r\n")
+                                    .getBytes(StandardCharsets.UTF_8);
+                    byte[] tail = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
                     conn.setRequestProperty(
-                            "Content-Disposition",
-                            "attachment; filename=\"" + file.getName() + "\"");
-                    conn.setFixedLengthStreamingMode(file.length());
+                            "Content-Type", "multipart/form-data; boundary=" + boundary);
+                    conn.setFixedLengthStreamingMode(head.length + file.length() + tail.length);
                     try (InputStream in = new FileInputStream(file);
                             OutputStream out = conn.getOutputStream()) {
+                        out.write(head);
                         transfer(in, out);
+                        out.write(tail);
                     }
                 } else {
                     byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
