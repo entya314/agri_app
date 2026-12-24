@@ -30,8 +30,15 @@ public final class Publisher {
     public static final String CATEGORY = "作業日誌";
 
     public static class Stop extends Exception {
+        final String code; // error code from WordPress, if any
+
         public Stop(String reason) {
+            this(reason, "");
+        }
+
+        Stop(String reason, String code) {
             super(reason);
+            this.code = code;
         }
     }
 

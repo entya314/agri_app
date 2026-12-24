@@ -34,17 +34,21 @@ public final class WordPress implements Publisher.Api {
     }
 
     public void verify() throws Exception {
-        request("/users/me", null, null).getLong("id");
+        request("接続の確認", "/users/me", null, null).getLong("id");
     }
 
     @Override
     public JSONObject read(long id) throws Exception {
-        return request("/posts/" + id + "?context=edit", null, null);
+        return request("記事の確認", "/posts/" + id + "?context=edit", null, null);
     }
 
     @Override
     public JSONObject post(long id, JSONObject body) throws Exception {
-        return request("/posts" + (id == 0 ? "" : "/" + id) + "?context=edit", body, null);
+        return request(
+                id == 0 ? "記事の作成" : "記事の更新",
+                "/posts" + (id == 0 ? "" : "/" + id) + "?context=edit",
+                body,
+                null);
     }
 
     @Override
@@ -55,7 +59,7 @@ public final class WordPress implements Publisher.Api {
     JSONObject upload(File image) throws Exception {
         File file = Photos.fit(context, image, MAX_UPLOAD);
         try {
-            return request("/media", null, file);
+            return request("写真の送信", "/media", null, file);
         } finally {
             if (file != image) file.delete();
         }
@@ -64,16 +68,14 @@ public final class WordPress implements Publisher.Api {
     // The slug of an upload comes from its file name. The envelope wraps the list in an object.
     boolean uploaded(File image) throws Exception {
         String slug = image.getName().replaceFirst("\\.[^.]+$", "");
-        return request("/media?_envelope=1&_fields=id&slug=" + slug, null, null)
-                        .getJSONArray("body")
-                        .length()
-                > 0;
+        String path = "/media?_envelope=1&_fields=id&slug=" + slug;
+        return request("写真の確認", path, null, null).getJSONArray("body").length() > 0;
     }
 
     @Override
     public boolean hasMedia(long id) throws Exception {
         try {
-            request("/media/" + id + "?_fields=id", null, null);
+            request("写真の確認", "/media/" + id + "?_fields=id", null, null);
             return true;
         } catch (Publisher.Gone deleted) {
             return false;
@@ -82,23 +84,26 @@ public final class WordPress implements Publisher.Api {
 
     @Override
     public long category(String name) throws Exception {
-        String query = "?_envelope=1&_fields=id,name&per_page=100&search=";
-        JSONArray found =
-                request("/categories" + query + URLEncoder.encode(name, "UTF-8"), null, null)
-                        .getJSONArray("body");
+        String path =
+                "/categories?_envelope=1&_fields=id,name&per_page=100&search="
+                        + URLEncoder.encode(name, "UTF-8");
+        JSONArray found = request("カテゴリーの確認", path, null, null).getJSONArray("body");
         for (int i = 0; i < found.length(); i++) {
             JSONObject category = found.getJSONObject(i);
             if (name.equals(category.getString("name"))) return category.getLong("id");
         }
         try {
-            return request("/categories", new JSONObject().put("name", name), null).getLong("id");
+            return request("カテゴリーの作成", "/categories", new JSONObject().put("name", name), null)
+                    .getLong("id");
         } catch (Publisher.Stop rejected) {
+            if (!rejected.code.equals("rest_cannot_create")) throw rejected;
             // Authors may choose a category but not create one.
             throw new Publisher.Stop("WordPressの管理画面でカテゴリー「" + name + "」を追加してください");
         }
     }
 
-    private JSONObject request(String path, JSONObject body, File file) throws Exception {
+    private JSONObject request(String step, String path, JSONObject body, File file)
+            throws Exception {
         HttpsURLConnection conn =
                 (HttpsURLConnection)
                         new URL(account.site + "/wp-json/wp/v2" + path).openConnection();
@@ -138,8 +143,7 @@ public final class WordPress implements Publisher.Api {
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {
                 if (code == 429 || code >= 500) throw new IOException();
-                if (code == 404 && invalidId(conn)) throw new Publisher.Gone();
-                throw new Publisher.Stop("WordPress エラー " + code + "。URLと権限を確認してください");
+                throw rejected(step, code, errorBody(conn));
             }
             try (InputStream in = conn.getInputStream();
                     ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -151,17 +155,37 @@ public final class WordPress implements Publisher.Api {
         }
     }
 
-    // A wrong site URL also answers 404, but without this error code.
-    private static boolean invalidId(HttpsURLConnection conn) throws IOException {
+    private static String errorBody(HttpsURLConnection conn) throws IOException {
         try (InputStream in = conn.getErrorStream();
                 ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            if (in == null) return false;
+            if (in == null) return "";
             transfer(in, out);
-            return "rest_post_invalid_id"
-                    .equals(new JSONObject(out.toString("UTF-8")).optString("code"));
-        } catch (JSONException e) {
-            return false;
+            return out.toString("UTF-8");
         }
+    }
+
+    // WordPress explains a refusal in JSON. Anything else comes from the server in front of it.
+    static Publisher.Stop rejected(String step, int status, String answer) {
+        String code = "", message = "";
+        try {
+            JSONObject error = new JSONObject(answer);
+            code = error.optString("code");
+            message = error.optString("message").replaceAll("<[^>]*>", "").trim();
+        } catch (JSONException ignored) {
+            // The message below covers answers that are not from WordPress.
+        }
+        // A wrong site URL also answers 404, but without this error code.
+        if (status == 404 && code.equals("rest_post_invalid_id")) return new Publisher.Gone();
+        String failed = step + "に失敗しました（" + status + "）";
+        if (!code.isEmpty()) {
+            if (message.length() > 120) message = message.substring(0, 120) + "…";
+            return new Publisher.Stop(failed + "\n" + message + "\n[" + code + "]", code);
+        }
+        return new Publisher.Stop(
+                failed
+                        + (status == 403
+                                ? "\nサーバーのWAFやセキュリティ設定に止められた可能性があります"
+                                : "\nサイトURLとサーバーの設定を確認してください"));
     }
 
     private static void transfer(InputStream in, OutputStream out) throws IOException {
